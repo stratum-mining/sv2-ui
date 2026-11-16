@@ -476,7 +476,7 @@ async function runBitcoinRpcProbeContainer({
   transport,
 }: {
   dataDir: string;
-  network: 'mainnet' | 'testnet4';
+  network: BitcoinNetwork;
   rpcPort: number;
   containerDataDir: string;
   transport: BitcoinRpcProbeTransport;

@@ -28,11 +28,13 @@ interface BitcoinPrereqStepProps extends StepProps {
 const START_COMMANDS: Record<BitcoinNetwork, string> = {
   mainnet: 'bitcoin -m node -ipcbind=unix',
   testnet4: 'bitcoin -m node -ipcbind=unix -testnet4',
+  regtest: 'bitcoin -m node -ipcbind=unix -regtest',
 };
 
 const NETWORK_LABELS: Record<BitcoinNetwork, string> = {
   mainnet: 'Mainnet',
   testnet4: 'Testnet4',
+  regtest: 'Regtest',
 };
 
 function InstructionStep({

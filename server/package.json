@@ -7,7 +7,7 @@
     "dev": "tsx watch src/index.ts",
     "build": "tsc",
     "start": "node --import tsx dist/index.js",
-    "test": "node --test --import tsx src/*.test.ts src/**/*.test.ts"
+    "test": "node --test --import tsx \"src/*.test.ts\" \"src/**/*.test.ts\""
   },
   "dependencies": {
     "@sv2-ui/shared": "*",

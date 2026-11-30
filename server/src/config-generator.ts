@@ -180,7 +180,9 @@ export function normalizeSetupData(data: SetupData): SetupData {
     bitcoin: data.bitcoin,
     jdc,
     translator: {
-      enable_vardiff: data.translator.enable_vardiff,
+      // The UI only offers the vardiff switch without Job Declaration, so with JD nothing could
+      // turn a saved `false` back on. A missing or malformed value also counts as on.
+      enable_vardiff: data.mode === 'jd' || data.translator.enable_vardiff !== false,
       aggregate_channels: shouldAggregateTranslatorChannelsForPools([pool, ...fallbackPools]),
       ...(isSoloPool ? { verify_payout: data.translator.verify_payout ?? true } : {}),
       min_hashrate: positiveNumber(data.translator.min_hashrate, DEFAULT_MIN_HASHRATE),
@@ -281,7 +283,7 @@ ${minerTelemetryConfig(normalizedData.miner_telemetry_cidr)}
 [downstream_difficulty_config]
 min_individual_miner_hashrate = ${minHashrate}
 shares_per_minute = ${sharesPerMinute}
-enable_vardiff = true
+enable_vardiff = ${translator.enable_vardiff}
 job_keepalive_interval_secs = 60
 
 ${upstreamsConfig}

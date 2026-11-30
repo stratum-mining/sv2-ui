@@ -155,6 +155,30 @@ test('translator config omits payout verification for sovereign solo mining', ()
   assert.doesNotMatch(config, /verify_payout/);
 });
 
+test('translator config turns vardiff off only for a no-JD setup that saved it off', () => {
+  const vardiffOff = { ...NO_JD_DATA.translator!, enable_vardiff: false };
+
+  assert.match(generateTranslatorConfig(NO_JD_DATA), /^enable_vardiff = true$/m);
+  assert.match(
+    generateTranslatorConfig({ ...NO_JD_DATA, translator: vardiffOff }),
+    /^enable_vardiff = false$/m,
+  );
+  // The switch is not offered with Job Declaration, so a value saved before switching mode is ignored.
+  assert.match(
+    generateTranslatorConfig({ ...BASE_DATA_30, translator: vardiffOff }),
+    /^enable_vardiff = true$/m,
+  );
+});
+
+test('normalization keeps vardiff on when the saved value is missing', () => {
+  const normalized = normalizeSetupData({
+    ...NO_JD_DATA,
+    translator: { ...NO_JD_DATA.translator, enable_vardiff: undefined },
+  } as unknown as SetupData);
+
+  assert.equal(normalized.translator?.enable_vardiff, true);
+});
+
 test('jdc config uses shared shares-per-minute and miner signature', () => {
   const config = generateJdcConfig(BASE_DATA_30);
 

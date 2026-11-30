@@ -8,6 +8,7 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import { InfoPopover } from '@/components/ui/info-popover';
+import { resolveMinerState } from '@/lib/minerTelemetry';
 import { cn, formatDifficulty, formatHashrate, formatUptime } from '@/lib/utils';
 import type { MinerTelemetry, MinerTelemetryStatus, Sv2ClientKind } from '@/types/api';
 
@@ -132,10 +133,14 @@ function getFirmwareLabel(telemetry: MinerTelemetry | null | undefined) {
 }
 
 function getMiningStateLabel(telemetry: MinerTelemetry | null | undefined) {
-  if (!telemetry || telemetry.is_mining === null || telemetry.is_mining === undefined) {
-    return '-';
+  switch (resolveMinerState(telemetry)) {
+    case 'mining':
+      return 'Mining';
+    case 'idle':
+      return 'Idle';
+    default:
+      return '-';
   }
-  return telemetry.is_mining ? 'Mining' : 'Idle';
 }
 
 function formatTelemetryMetric(value: number | null | undefined, unit: string) {
@@ -161,10 +166,7 @@ function getTelemetryStatusClassName(status: MinerTelemetryStatus | null | undef
 }
 
 function getMiningStateClassName(telemetry: MinerTelemetry | null | undefined) {
-  if (telemetry?.is_mining !== null && telemetry?.is_mining !== undefined) {
-    return telemetry.is_mining ? 'text-emerald-500' : 'text-muted-foreground';
-  }
-  return 'text-muted-foreground';
+  return resolveMinerState(telemetry) === 'mining' ? 'text-emerald-500' : 'text-muted-foreground';
 }
 
 /**

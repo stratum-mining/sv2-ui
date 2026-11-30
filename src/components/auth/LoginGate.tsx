@@ -315,7 +315,16 @@ function LoginForm({ recoveryKeySet }: { recoveryKeySet: boolean }) {
  * session.
  */
 export function LoginGate({ children }: { children: ReactNode }) {
-  const { isLoading, isError, refetch, passwordSet, authenticated, recoveryKeySet, needsSetup } = useAuth();
+  const {
+    isLoading,
+    isError,
+    refetch,
+    passwordSet,
+    authenticated,
+    recoveryKeySet,
+    credentialManagedExternally,
+    needsSetup,
+  } = useAuth();
   const [, navigate] = useLocation();
   const [pendingRecoveryKey, setPendingRecoveryKey] = useState<string | null>(null);
   const [started, setStarted] = useState(false);
@@ -361,6 +370,18 @@ export function LoginGate({ children }: { children: ReactNode }) {
   }
 
   if (!passwordSet) {
+    if (credentialManagedExternally) {
+      return (
+        <AuthCard
+          title="Admin credential unavailable"
+          description="This instance uses a host-managed admin password, but its credential file is missing. Restart sv2-ui from your host platform to restore it."
+        >
+          <Button size="lg" className="w-full rounded-full" onClick={() => refetch()}>
+            Try again
+          </Button>
+        </AuthCard>
+      );
+    }
     if (needsSetup && !started) {
       return <Welcome onStart={() => setStarted(true)} />;
     }

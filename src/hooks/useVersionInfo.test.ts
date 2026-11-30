@@ -26,3 +26,10 @@ test('formatVersionLine lists every sv2-apps tag when the images disagree', () =
     'sv2-ui main · sv2-apps v0.9.2 / main',
   );
 });
+
+test('formatVersionLine omits sv2-apps when running against an external stack', () => {
+  assert.equal(
+    formatVersionLine({ version: 'v0.8.2', commit: '3f1c2a9b', sv2AppsVersions: [] }),
+    'sv2-ui v0.8.2 (3f1c2a9)',
+  );
+});

@@ -27,9 +27,9 @@ import { ExperimentalTab } from '@/components/settings/ExperimentalTab';
 export function Settings() {
   const { config, updateConfig, resetConfig } = useUiConfig();
   const { status: connectionStatus, statusLabel: connectionLabel, activePoolAddress, activePoolPort, activePoolAuthorityPublicKey, activePoolIndex, uptime, translatorFailing: headerTranslatorFailing } = useConnectionStatus();
-  const { mode } = useSetupStatus();
+  const { isExternalStack, mode } = useSetupStatus();
   const isJdMode = mode === 'jd';
-  const { recoveryKeySet, regenerateRecoveryKey, changePassword } = useAuth();
+  const { recoveryKeySet, credentialManagedExternally, regenerateRecoveryKey, changePassword } = useAuth();
   const [revealedKey, setRevealedKey] = useState<string | null>(null);
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
@@ -79,8 +79,13 @@ export function Settings() {
       },
     );
   };
-  const [activeTab, setActiveTab] = useState('configuration');
-  const { data: rawLogs, isLoading: logsLoading } = useContainerLogs(activeTab === 'logs');
+  const [activeTab, setActiveTab] = useState(isExternalStack ? 'appearance' : 'configuration');
+  useEffect(() => {
+    if (isExternalStack && (activeTab === 'configuration' || activeTab === 'logs')) {
+      setActiveTab('appearance');
+    }
+  }, [isExternalStack, activeTab]);
+  const { data: rawLogs, isLoading: logsLoading } = useContainerLogs(!isExternalStack && activeTab === 'logs');
   const logoInputRef = useRef<HTMLInputElement>(null);
   const [logoError, setLogoError] = useState<string | null>(null);
 
@@ -132,39 +137,46 @@ export function Settings() {
       activePoolIndex={activePoolIndex ?? undefined}
       uptime={uptime}
       translatorFailing={headerTranslatorFailing}
+      isExternalStack={isExternalStack}
     >
       <div className="space-y-8">
         <div className="flex items-center justify-between">
           <div>
             <h2 className="text-2xl font-bold tracking-tight">Settings</h2>
             <p className="text-muted-foreground">
-              Manage your configuration, appearance, and experimental features.
+              {isExternalStack
+                ? 'Manage your appearance, security, and experimental features.'
+                : 'Manage your configuration, appearance, and experimental features.'}
             </p>
           </div>
         </div>
 
         <Tabs defaultValue="configuration" value={activeTab} onValueChange={setActiveTab} className="space-y-6">
-          <TabsList className="flex w-full justify-start overflow-x-auto [&>button]:shrink-0 sm:grid sm:grid-cols-5 lg:w-[750px]">
-            <TabsTrigger value="configuration">Configuration</TabsTrigger>
-            <TabsTrigger value="logs">Logs</TabsTrigger>
+          <TabsList className={`flex w-full justify-start overflow-x-auto [&>button]:shrink-0 sm:grid ${isExternalStack ? 'sm:grid-cols-3 lg:w-[450px]' : 'sm:grid-cols-5 lg:w-[750px]'}`}>
+            {!isExternalStack && <TabsTrigger value="configuration">Configuration</TabsTrigger>}
+            {!isExternalStack && <TabsTrigger value="logs">Logs</TabsTrigger>}
             <TabsTrigger value="appearance">Appearance</TabsTrigger>
             <TabsTrigger value="security">Security</TabsTrigger>
             <TabsTrigger value="experimental">Experimental</TabsTrigger>
           </TabsList>
 
-          <TabsContent value="configuration">
-            <ConfigurationTab />
-          </TabsContent>
+          {!isExternalStack && (
+            <TabsContent value="configuration">
+              <ConfigurationTab />
+            </TabsContent>
+          )}
 
-          <TabsContent value="logs">
-            <div className="animate-in slide-in-from-bottom-2 duration-300">
-              <ContainerLogsPanel
-                lines={rawLogs?.lines ?? []}
-                isLoading={logsLoading}
-                isJdMode={isJdMode}
-              />
-            </div>
-          </TabsContent>
+          {!isExternalStack && (
+            <TabsContent value="logs">
+              <div className="animate-in slide-in-from-bottom-2 duration-300">
+                <ContainerLogsPanel
+                  lines={rawLogs?.lines ?? []}
+                  isLoading={logsLoading}
+                  isJdMode={isJdMode}
+                />
+              </div>
+            </TabsContent>
+          )}
 
           <TabsContent value="appearance">
             <div className="space-y-6 animate-in slide-in-from-bottom-2 duration-300">
@@ -264,6 +276,25 @@ export function Settings() {
           </TabsContent>
 
           <TabsContent value="security">
+            {credentialManagedExternally && (
+              <div className="space-y-6 animate-in slide-in-from-bottom-2 duration-300">
+                <Card className="glass-card shadow-md">
+                  <CardHeader>
+                    <CardTitle>Externally managed password</CardTitle>
+                    <CardDescription>
+                      The admin password for this instance is provisioned by the host environment.
+                    </CardDescription>
+                  </CardHeader>
+                  <CardContent>
+                    <p className="text-sm text-muted-foreground">
+                      Change or rotate the password through your host platform configuration.
+                      In-app password changes and recovery keys are disabled so credentials stay in sync.
+                    </p>
+                  </CardContent>
+                </Card>
+              </div>
+            )}
+            {!credentialManagedExternally && (
             <div className="space-y-6 animate-in slide-in-from-bottom-2 duration-300">
               <Card className="glass-card shadow-md">
                 <CardHeader>
@@ -390,6 +421,7 @@ export function Settings() {
                 </CardContent>
               </Card>
             </div>
+            )}
           </TabsContent>
 
           <TabsContent value="experimental">

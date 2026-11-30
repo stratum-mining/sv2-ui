@@ -9,7 +9,10 @@ import {
   getPasswordValidationError,
   hashPassword,
   loadCredential,
+  readPasswordFile,
+  resolveHostAdminPassword,
   saveCredential,
+  syncHostProvisionedCredential,
   verifyPassword,
   verifyRecoveryKey,
 } from './auth-store.js';
@@ -144,6 +147,99 @@ test('loadCredential tolerates an optional nested recovery key', async () => {
     const loaded = await loadCredential(file);
     assert.notEqual(loaded, null);
     assert.equal(loaded!.recoveryKey !== undefined, true);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('readPasswordFile strips a single trailing newline and follows secret symlinks', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'sv2-ui-pwfile-'));
+  const target = path.join(dir, 'secret-target');
+  const link = path.join(dir, 'secret-link');
+  try {
+    await writeFile(target, 'host-managed-secret\n', 'utf8');
+    await symlink(target, link);
+    assert.equal(await readPasswordFile(link), 'host-managed-secret');
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('readPasswordFile fails fast on a FIFO instead of blocking', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'sv2-ui-pwfile-'));
+  const file = path.join(dir, 'password.txt');
+  try {
+    await createFifo(file);
+    await assertRejectsOnPlantedFifo(file, () => readPasswordFile(file), CredentialError);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('resolveHostAdminPassword rejects setting both file and env var, or weak passwords', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'sv2-ui-pwenv-'));
+  const file = path.join(dir, 'password.txt');
+  try {
+    await writeFile(file, 'short\n', 'utf8');
+    await assert.rejects(
+      resolveHostAdminPassword({
+        SV2_UI_ADMIN_PASSWORD_FILE: file,
+        SV2_UI_ADMIN_PASSWORD: 'valid-password',
+      }),
+      CredentialError,
+    );
+    await assert.rejects(
+      resolveHostAdminPassword({ SV2_UI_ADMIN_PASSWORD_FILE: file }),
+      CredentialError,
+    );
+    await assert.rejects(
+      resolveHostAdminPassword({ SV2_UI_ADMIN_PASSWORD: 'short' }),
+      CredentialError,
+    );
+    assert.equal(await resolveHostAdminPassword({}), null);
+    assert.equal(
+      await resolveHostAdminPassword({ SV2_UI_ADMIN_PASSWORD: 'strong-host-pass' }),
+      'strong-host-pass',
+    );
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('syncHostProvisionedCredential creates, skips unchanged, and rotates credentials', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'sv2-ui-sync-'));
+  const file = path.join(dir, 'credential.json');
+  try {
+    const first = await syncHostProvisionedCredential(file, 'initial-host-pass');
+    assert.equal(first.updated, true);
+
+    const second = await syncHostProvisionedCredential(file, 'initial-host-pass');
+    assert.equal(second.updated, false);
+
+    const rotated = await syncHostProvisionedCredential(file, 'rotated-host-pass');
+    assert.equal(rotated.updated, true);
+
+    const loaded = await loadCredential(file);
+    assert.notEqual(loaded, null);
+    assert.equal(loaded!.recoveryKey, undefined);
+    assert.equal(await verifyPassword('rotated-host-pass', loaded!), true);
+    assert.equal(await verifyPassword('initial-host-pass', loaded!), false);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('syncHostProvisionedCredential overwrites a malformed credential.json on boot', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'sv2-ui-corrupt-sync-'));
+  const file = path.join(dir, 'credential.json');
+  try {
+    await writeFile(file, '{ truncated json', 'utf8');
+    const result = await syncHostProvisionedCredential(file, 'recovered-host-pass');
+    assert.equal(result.updated, true);
+
+    const loaded = await loadCredential(file);
+    assert.notEqual(loaded, null);
+    assert.equal(await verifyPassword('recovered-host-pass', loaded!), true);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

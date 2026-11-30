@@ -104,3 +104,30 @@ test('deriveSetupStatus treats a missing degraded flag as not degraded', () => {
 
   assert.strictEqual(result.isDegraded, false);
 });
+
+test('deriveSetupStatus treats external stack mode as non-orchestrated and never needing setup', () => {
+  const data: SetupStatus = {
+    stackMode: 'external',
+    configured: true,
+    running: true,
+    degraded: false,
+    dockerError: null,
+    miningMode: null,
+    mode: 'jd',
+    poolName: null,
+    activePoolIndex: null,
+    activePoolAddress: null,
+    activePoolPort: null,
+    activePoolAuthorityPublicKey: null,
+    configurationIssues: [],
+    containers: { translator: null, jdc: null },
+  };
+
+  const result = deriveSetupStatus(data, null, false);
+
+  assert.strictEqual(result.isExternalStack, true);
+  assert.strictEqual(result.isOrchestrated, false);
+  assert.strictEqual(result.needsSetup, false);
+  assert.strictEqual(result.mode, 'jd');
+  assert.strictEqual(result.isRunning, true);
+});

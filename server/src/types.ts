@@ -1,5 +1,6 @@
 import type { MiningMode, SetupMode, HealthStatus, PoolConfig, BitcoinConfig, JdcConfig, TranslatorConfig, SetupData } from '@sv2-ui/shared';
 import type { ServiceConfigIssue } from './service-config.js';
+import type { StackMode } from './stack-config.js';
 
 export type { PoolConfig, BitcoinConfig, JdcConfig, TranslatorConfig, SetupData };
 
@@ -11,6 +12,8 @@ export interface ContainerStatus {
 }
 
 export interface StatusResponse {
+  /** Whether sv2-ui orchestrates containers via Docker or monitors an external stack. */
+  stackMode: StackMode;
   configured: boolean;
   /** Every service the configured mode needs is up. */
   running: boolean;

@@ -115,6 +115,7 @@ export function UnifiedDashboard() {
 
   // Get configured template mode from setup status
   const {
+    isExternalStack,
     isOrchestrated,
     isConfigured,
     isRunning,
@@ -189,15 +190,19 @@ export function UnifiedDashboard() {
     configurationIssue?.code !== BITCOIN_CORE_VERSION_UNSUPPORTED_ISSUE;
   const canResetConfiguration = configurationIssue?.code === 'saved-setup-unavailable';
 
-  // log-derived diagnostics from the API
-  const { data: logDiagnostics } = useLogDiagnostics();
-  const diagnostics = logDiagnostics?.diagnostics ?? [];
+  // log-derived diagnostics from the API (Docker-managed mode only)
+  const { data: logDiagnostics } = useLogDiagnostics(isOrchestrated);
+  const diagnostics = isOrchestrated ? (logDiagnostics?.diagnostics ?? []) : [];
 
   // Saved pools whose preset has moved to a new endpoint. They keep the old
   // one until the operator applies the new one, since that restarts mining.
-  const { data: savedConfig } = useQuery({ queryKey: ['saved-config'], queryFn: getCurrentConfig });
+  const { data: savedConfig } = useQuery({
+    queryKey: ['saved-config'],
+    queryFn: getCurrentConfig,
+    enabled: isOrchestrated,
+  });
   const { updateConfig, isUpdatingConfig, updateConfigError } = useControlApi();
-  const movedPresetPools = getMovedPresetPools(savedConfig);
+  const movedPresetPools = isOrchestrated ? getMovedPresetPools(savedConfig) : [];
 
   const [isStarting, setIsStarting] = useState(false);
   const [startError, setStartError] = useState<string | null>(null);
@@ -568,6 +573,7 @@ export function UnifiedDashboard() {
       activePoolIndex={activePoolIndex ?? undefined}
       uptime={uptime}
       translatorFailing={headerTranslatorFailing}
+      isExternalStack={isExternalStack}
     >
       {/* Backend connection error banner */}
       {isBackendError && (
@@ -763,7 +769,21 @@ export function UnifiedDashboard() {
       )}
 
       {/* Translator down while JDC keeps mining (JD mode) */}
-      {!configurationIssue && showTranslatorRestarting && (
+      {!configurationIssue && isExternalStack && (showTranslatorRestarting || showTranslatorFailing) && (
+        <Alert variant={showTranslatorFailing ? 'destructive' : 'warning'}>
+          <div className="flex flex-col gap-1">
+            <AlertTitle>
+              {showTranslatorFailing ? 'The Translator is still unreachable' : 'The Translator is unreachable'}
+            </AlertTitle>
+            <span>
+              {showTranslatorFailing
+                ? "Miners on SV2 firmware keep mining through JDC, but miners on SV1 firmware can't connect. Check the Translator service on your host."
+                : 'Miners on SV2 firmware keep mining through JDC. Miners on SV1 firmware will reconnect once the Translator is back.'}
+            </span>
+          </div>
+        </Alert>
+      )}
+      {!configurationIssue && !isExternalStack && showTranslatorRestarting && (
         <Alert variant="warning">
           <div className="flex flex-col gap-1">
             <AlertTitle>The Translator is restarting</AlertTitle>
@@ -774,7 +794,7 @@ export function UnifiedDashboard() {
           </div>
         </Alert>
       )}
-      {!configurationIssue && showTranslatorFailing && (
+      {!configurationIssue && !isExternalStack && showTranslatorFailing && (
         <Alert variant="destructive">
           <div className="flex flex-col gap-1">
             <AlertTitle>The Translator keeps stopping</AlertTitle>
@@ -791,7 +811,9 @@ export function UnifiedDashboard() {
       {!configurationIssue && !dockerError && (startError || (showError && !configuredButStopped && !isDegraded && diagnostics.length === 0)) && (
         <Alert variant="destructive">
           <p>
-            {startError || 'Cannot connect to pool. Make sure mining services are running.'}
+            {startError || (isExternalStack
+              ? 'Cannot reach the monitoring API. Make sure your mining services are running.'
+              : 'Cannot connect to pool. Make sure mining services are running.')}
           </p>
         </Alert>
       )}
@@ -955,11 +977,13 @@ export function UnifiedDashboard() {
         />
       </div>
 
-      {/* Miner Connection Info */}
-      <div>
-        <h2 className="text-sm font-semibold text-muted-foreground uppercase tracking-widest mb-3">Point your miners to</h2>
-        <MinerConnectionInfo isJdMode={isJdMode} />
-      </div>
+      {/* Miner Connection Info (omitted in external mode because the host stack owns ports and JDC Noise keys) */}
+      {!isExternalStack && (
+        <div>
+          <h2 className="text-sm font-semibold text-muted-foreground uppercase tracking-widest mb-3">Point your miners to</h2>
+          <MinerConnectionInfo isJdMode={isJdMode} />
+        </div>
+      )}
 
       {/* Main Chart - Real data accumulated over time */}
       <HashrateChart

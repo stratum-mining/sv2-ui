@@ -2,6 +2,8 @@ import { useQuery } from '@tanstack/react-query';
 import { authFetch, AuthError } from '@/lib/auth-fetch';
 
 export interface SetupStatus {
+  /** Whether the backend orchestrates Docker containers or monitors an external stack. */
+  stackMode?: 'docker' | 'external';
   configured: boolean;
   running: boolean;
   /** JD mode: JDC is up while the Translator is down and being restarted. */
@@ -81,14 +83,17 @@ export function deriveSetupStatus(
 
   // Consider loaded when: we have data, OR we have an error, OR query is not loading
   const isLoading = isLoadingData && !error && status === undefined;
+  const isExternalStack = status?.stackMode === 'external';
+  // True only when the backend is reachable and orchestrating Docker containers.
+  const isOrchestrated = status !== null && status !== undefined && !isExternalStack;
 
   return {
     isLoading,
     isError: !!error,
     isUnauthenticated,
     isBackendError,
-    // If status is null or undefined, we're in standalone mode (no backend)
-    isOrchestrated: status !== null && status !== undefined,
+    isExternalStack,
+    isOrchestrated,
     isConfigured: status?.configured ?? false,
     isRunning: status?.running ?? false,
     isDegraded: status?.degraded ?? false,
@@ -108,7 +113,7 @@ export function deriveSetupStatus(
     configurationIssues: status?.configurationIssues ?? [],
     containers: status?.containers ?? { translator: null, jdc: null },
     // User needs setup if: orchestrated mode AND not yet configured
-    needsSetup: status !== null && status !== undefined && !status.configured,
+    needsSetup: isOrchestrated && !status.configured,
   };
 }
 

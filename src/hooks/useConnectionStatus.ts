@@ -62,6 +62,7 @@ export function resolveConnectionStatus({
  */
 export function useConnectionStatus(): ConnectionStatus {
   const {
+    isExternalStack,
     isOrchestrated,
     isRunning,
     isDegraded,
@@ -86,9 +87,10 @@ export function useConnectionStatus(): ConnectionStatus {
   const jdcHealthy        = jdcOk === true && !jdcHealthError;
   const isHealthLoading   = translatorHealthLoading || (isJdMode && jdcHealthLoading);
   const isSovereignSolo   = miningMode === 'solo' && templateMode === 'jd';
-  // JD mode: the status poll can see the Translator container stop before
-  // its health check fails, e.g. on the same poll that reports JDC's new pool.
-  const translatorStopped = isDegraded &&
+  // Managed JD mode: the status poll can see the Translator container stop
+  // before its health check fails, e.g. on the same poll that reports JDC's
+  // new pool. External stacks have no container state, so rely on health checks.
+  const translatorStopped = isOrchestrated && isDegraded &&
     containers.translator?.status !== 'healthy' && containers.translator?.status !== 'starting';
   const translatorUp      = translatorHealthy && !translatorStopped;
   const servicesHealthy   = isJdMode ? (translatorUp && jdcHealthy) : translatorHealthy;
@@ -111,9 +113,13 @@ export function useConnectionStatus(): ConnectionStatus {
 
   return {
     status,
-    statusLabel: isSovereignSolo
-      ? 'Sovereign Solo'
-      : soloFallback ? 'Solo Mining (fallback)' : null,
+    // External mode only probes monitoring health endpoints, which also succeed
+    // during solo mining or solo fallback, so avoid implying a pool connection.
+    statusLabel: isExternalStack
+      ? 'Services online'
+      : isSovereignSolo
+        ? 'Sovereign Solo'
+        : soloFallback ? 'Solo Mining (fallback)' : null,
     activePoolAddress: hasUpstream ? activePoolAddress : null,
     activePoolPort: hasUpstream ? activePoolPort : null,
     activePoolAuthorityPublicKey: hasUpstream ? activePoolAuthorityPublicKey : null,

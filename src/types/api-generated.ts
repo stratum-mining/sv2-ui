@@ -110,9 +110,9 @@ export interface Sv2ClientsSummary {
  * - **tProxy**: `server` and `sv1_clients` are `Some`, `sv2_clients` is `None`
  */
 export interface GlobalInfo {
-  server?: null | ServerSummary;
-  sv1_clients?: null | Sv1ClientsSummary;
-  sv2_clients?: null | Sv2ClientsSummary;
+  server?: ServerSummary | null;
+  sv1_clients?: Sv1ClientsSummary | null;
+  sv2_clients?: Sv2ClientsSummary | null;
   /**
      * Uptime in seconds since the application started
      * @minimum 0
@@ -146,7 +146,9 @@ export interface MinerTelemetry {
      */
   firmware_version?: string | null;
   /**
-     * Whether the miner reports that hashing is currently running.
+     * Whether mining is enabled on the miner, as far as its firmware reports it: `false` when the
+   * miner is paused, stopped or sleeping. It can be `true` while the reported hashrate is zero,
+   * and it is always `true` for firmwares that expose no such state.
      * @nullable
      */
   is_mining?: boolean | null;
@@ -343,8 +345,8 @@ export interface Sv1ClientInfo {
      * @nullable
      */
   management_ip?: string | null;
-  miner_telemetry?: null | MinerTelemetry;
-  miner_telemetry_status?: null | MinerTelemetryStatus;
+  miner_telemetry?: MinerTelemetry | null;
+  miner_telemetry_status?: MinerTelemetryStatus | null;
   stable_hashrate: boolean;
   sv1_username: string;
   sv1_worker_name: string;
@@ -406,8 +408,8 @@ export interface Sv2ClientInfo {
      * @nullable
      */
   management_ip?: string | null;
-  miner_telemetry?: null | MinerTelemetry;
-  miner_telemetry_status?: null | MinerTelemetryStatus;
+  miner_telemetry?: MinerTelemetry | null;
+  miner_telemetry_status?: MinerTelemetryStatus | null;
   standard_channels: StandardChannelInfo[];
 }
 
@@ -426,8 +428,8 @@ export interface Sv2ClientMetadata {
      * @nullable
      */
   management_ip?: string | null;
-  miner_telemetry?: null | MinerTelemetry;
-  miner_telemetry_status?: null | MinerTelemetryStatus;
+  miner_telemetry?: MinerTelemetry | null;
+  miner_telemetry_status?: MinerTelemetryStatus | null;
   /** @minimum 0 */
   standard_channels_count: number;
   total_hashrate: number;
@@ -441,8 +443,8 @@ export interface Sv2ClientResponse {
   extended_channels_count: number;
   /** @nullable */
   management_ip?: string | null;
-  miner_telemetry?: null | MinerTelemetry;
-  miner_telemetry_status?: null | MinerTelemetryStatus;
+  miner_telemetry?: MinerTelemetry | null;
+  miner_telemetry_status?: MinerTelemetryStatus | null;
   /** @minimum 0 */
   standard_channels_count: number;
   total_hashrate: number;

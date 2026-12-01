@@ -25,6 +25,11 @@ import type { SetupData } from './types.js';
 
 const execFileAsync = promisify(execFile);
 const CONFIG_ACCEPTANCE_WINDOW_MS = 2_500;
+// The malformed-config canary only has to prove that the image rejects the
+// file. Cold container startup can take longer than the normal acceptance
+// window on CI, so give the canary a longer one. A canary that never exits
+// still fails the check; this does not let a bad config through.
+const MALFORMED_CONFIG_ACCEPTANCE_WINDOW_MS = 10_000;
 // Head and tail of the container output retained for diagnostics (about
 // 1 MiB combined). The middle of longer streams is drained and discarded so
 // a noisy container cannot grow this process' heap without bound.
@@ -166,6 +171,7 @@ async function assertConfigErrorsAreRecognized(
     configPath,
     servicePath,
     serviceBinary,
+    MALFORMED_CONFIG_ACCEPTANCE_WINDOW_MS,
   );
 
   if (result.kind === 'still-running' || !hasConfigError(result.output)) {
@@ -190,6 +196,7 @@ async function runConfigCommand(
   configPath: string,
   servicePath: string,
   serviceBinary: string,
+  acceptanceWindowMs = CONFIG_ACCEPTANCE_WINDOW_MS,
 ): Promise<
   | { kind: 'still-running'; output: string }
   | { kind: 'exited'; code: number | null; signal: NodeJS.Signals | null; output: string }
@@ -215,7 +222,7 @@ async function runConfigCommand(
   });
 
   try {
-    const result = await raceWithTimeout(exited, CONFIG_ACCEPTANCE_WINDOW_MS);
+    const result = await raceWithTimeout(exited, acceptanceWindowMs);
 
     if (!result) {
       return { kind: 'still-running', output: output.text() };

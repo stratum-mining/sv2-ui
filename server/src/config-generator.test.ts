@@ -177,6 +177,28 @@ test('jdc config presents a pre-issued certificate and never the authority secre
   assert.doesNotMatch(config, /authority_secret_key|cert_validity_sec/);
 });
 
+test('jdc config writes the regtest network and reward address', () => {
+  const config = generateJdcConfig({
+    ...BASE_DATA_30,
+    bitcoin: {
+      ...BASE_DATA_30.bitcoin!,
+      network: 'regtest',
+      socket_path: '/tmp/bitcoin/regtest/node.sock',
+    },
+    jdc: {
+      ...BASE_DATA_30.jdc!,
+      coinbase_reward_address: 'bcrt1qw508d6qejxtdg4y5r3zarvary0c5xw7kygt080',
+    },
+  });
+
+  assert.ok(config);
+  assert.match(config, /network = "regtest"/);
+  assert.match(
+    config,
+    /coinbase_reward_script = "addr\(bcrt1qw508d6qejxtdg4y5r3zarvary0c5xw7kygt080\)"/,
+  );
+});
+
 test('miner telemetry config is omitted when LAN CIDR is blank', () => {
   const data = {
     ...BASE_DATA_30,

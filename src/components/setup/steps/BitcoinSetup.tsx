@@ -4,6 +4,8 @@ import {
   computeDefaultSocketPath,
   formatBitcoinCoreVersion,
   inferOsFromDataDir,
+  ALL_NETWORKS,
+  SUPPORTED_NETWORKS,
 } from '@sv2-ui/shared';
 import type { OperatingSystem, BitcoinNetwork } from '@sv2-ui/shared';
 import { BITCOIN_MESSAGES } from '@/lib/messages';
@@ -13,6 +15,7 @@ import { Alert } from '@/components/ui/alert';
 import { UmbrelIcon } from '../icons/UmbrelIcon';
 import { useBitcoinCoreVersionCheck, usableCoreVersion } from '@/hooks/useBitcoinCoreVersionCheck';
 import { useBitcoinSocketValidation } from '@/hooks/useBitcoinSocketValidation';
+import { useHostEnv } from '@/hooks/useHostEnv';
 import type { BitcoinRpcDiscoveryResult } from '@/hooks/useBitcoinRpcDiscovery';
 import { BitcoinNetworkSelector } from '../BitcoinNetworkSelector';
 
@@ -40,7 +43,25 @@ function RetryCheckButton({ onClick, isRefreshing }: { onClick: () => void; isRe
   );
 }
 
+/**
+ * The discovered node the step should prefill from. A network the operator
+ * already chose wins unchanged: discovery only scans default data directories,
+ * so a node under a custom `-datadir` must not replace the selection.
+ */
+export function discoveryPrefillNode(
+  discoveredNodes: BitcoinRpcDiscoveryResult[],
+  chosenNetwork: BitcoinNetwork | null,
+): BitcoinRpcDiscoveryResult | null {
+  if (discoveredNodes.length === 0) return null;
+  if (chosenNetwork) {
+    return discoveredNodes.find(node => node.network === chosenNetwork) ?? null;
+  }
+  return discoveredNodes.find(node => node.network === 'mainnet') ?? discoveredNodes[0];
+}
+
 export function BitcoinSetup({ data, updateData, onNext, notice, onDismissNotice, discoveredNodes }: BitcoinSetupProps) {
+  const { regtestEnabled } = useHostEnv();
+  const availableNetworks = regtestEnabled ? ALL_NETWORKS : SUPPORTED_NETWORKS;
   const [os, setOs] = useState<OperatingSystem>(data.bitcoin?.os || 'linux');
   const [network, setNetwork] = useState<BitcoinNetwork>(data.bitcoin?.network || 'mainnet');
   const [customDataDir, setCustomDataDir] = useState(data.bitcoin?.customDataDir || '');
@@ -48,21 +69,25 @@ export function BitcoinSetup({ data, updateData, onNext, notice, onDismissNotice
   const [isEditingPath, setIsEditingPath] = useState(false);
   const [discoveryApplied, setDiscoveryApplied] = useState(false);
   const osPrefilled = useRef(Boolean(data.bitcoin?.os));
+  const savedNetworkRef = useRef<BitcoinNetwork | null>(data.bitcoin?.network ?? null);
   const [showAllOsOptions, setShowAllOsOptions] = useState(false);
   const dataDir = customDataDir.trim() || DEFAULT_BITCOIN_PATHS[os];
   const computedSocketPath = computeDefaultSocketPath(dataDir, network);
   const socketPath = manualSocketPath || computedSocketPath;
 
   useEffect(() => {
-    if (discoveredNodes && discoveredNodes.length > 0 && !discoveryApplied) {
-      const primary = discoveredNodes.find(n => n.network === 'mainnet') ?? discoveredNodes[0];
+    if (!discoveredNodes || discoveredNodes.length === 0 || discoveryApplied) return;
 
-      if (!osPrefilled.current) {
-        setOs(inferOsFromDataDir(primary.dataDir));
-      }
-      setNetwork(primary.network);
-      setDiscoveryApplied(true);
+    const savedNetwork = savedNetworkRef.current;
+    const primary = discoveryPrefillNode(discoveredNodes, savedNetwork);
+
+    if (primary && !osPrefilled.current) {
+      setOs(inferOsFromDataDir(primary.dataDir));
     }
+    if (!savedNetwork && primary) {
+      setNetwork(primary.network);
+    }
+    setDiscoveryApplied(true);
   }, [discoveredNodes, discoveryApplied]);
 
   const {
@@ -118,7 +143,7 @@ export function BitcoinSetup({ data, updateData, onNext, notice, onDismissNotice
         </p>
       </div>
 
-      {discoveryApplied && (
+      {discoveryApplied && discoveredNodes?.some(node => node.network === network) && (
         <Alert variant="success">
           <div>
             <span className="font-medium">Pre-filled from detected node</span>
@@ -212,6 +237,7 @@ export function BitcoinSetup({ data, updateData, onNext, notice, onDismissNotice
           setNetwork(nextNetwork);
           resetPath();
         }}
+        networks={availableNetworks}
       />
 
       <div>

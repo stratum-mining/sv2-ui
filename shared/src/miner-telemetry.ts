@@ -97,3 +97,18 @@ export function resolveMinerHashrate(
     source: 'unavailable',
   };
 }
+
+export type MinerState = 'mining' | 'idle';
+
+/**
+ * `is_mining` alone does not say whether a miner is hashing. It stays `true` at zero hashrate, and
+ * firmwares that expose no such state always report `true`, so a zero reported hashrate is idle
+ * too. `false` covers every reason a firmware gives for not mining (paused, sleeping, stopped,
+ * failed), which is why there is no state narrower than idle.
+ */
+export function resolveMinerState(
+  minerTelemetry: { is_mining?: boolean | null; reported_hashrate_hs?: number | null } | null | undefined
+): MinerState | null {
+  if (minerTelemetry?.is_mining === false || minerTelemetry?.reported_hashrate_hs === 0) return 'idle';
+  return minerTelemetry?.is_mining ? 'mining' : null;
+}

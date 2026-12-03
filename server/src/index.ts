@@ -22,13 +22,18 @@ import {
 import { DockerConnectionError, isMissingContainerError } from './docker-errors.js';
 import {
   DEFAULT_BITCOIN_PATHS,
-  TRANSLATOR_MONITORING_PORT,
-  JDC_MONITORING_PORT,
   isValidBitcoinNetwork,
   minerTelemetryCidrForAddress,
   getSv2AppsVersions,
 } from '@sv2-ui/shared';
 import type { OperatingSystem, VersionInfo } from '@sv2-ui/shared';
+import {
+  buildMonitoringProxyUrl,
+  resolveStackConfig,
+  StackConfigError,
+  type StackConfig,
+} from './stack-config.js';
+import { ExternalStackStatusTracker } from './external-stack.js';
 import {
   loadSavedState,
   saveSavedState,
@@ -69,7 +74,9 @@ import {
   getPasswordValidationError,
   hashPassword,
   loadCredential,
+  resolveHostAdminPassword,
   saveCredential,
+  syncHostProvisionedCredential,
   verifyPassword,
   verifyRecoveryKey,
 } from './auth-store.js';
@@ -105,6 +112,18 @@ import type {
   TelegramSettingsUpdate,
 } from './telegram.js';
 
+let stackConfig: StackConfig;
+try {
+  stackConfig = resolveStackConfig(process.env);
+} catch (error) {
+  if (error instanceof StackConfigError) {
+    console.error(`Configuration error: ${error.message}`);
+    process.exit(1);
+  }
+  throw error;
+}
+const isExternalStack = stackConfig.stackMode === 'external';
+
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
 
@@ -136,6 +155,7 @@ type StackBusyReason = 'auto-start' | 'manual' | 'translator-restart';
 
 let stackBusyReason: StackBusyReason | null = null;
 const activePoolTracker = new ActivePoolTracker(readContainerLogs);
+const externalStackTracker = new ExternalStackStatusTracker();
 const translatorRecovery = new TranslatorRecovery();
 let translatorRecoveryCheckRunning = false;
 const telegramService = new TelegramService(TELEGRAM_SETTINGS_FILE, fetch, {
@@ -145,6 +165,43 @@ let telegramMonitorTimer: ReturnType<typeof setInterval> | null = null;
 
 function isJsonObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/** Rejects Docker/setup/config/log endpoints when monitoring an externally supervised stack. */
+function requireManagedStack(
+  _req: express.Request,
+  res: express.Response,
+  next: express.NextFunction,
+): void {
+  if (isExternalStack) {
+    res.status(404).json({
+      success: false,
+      error: 'This endpoint is disabled in external stack mode.',
+    });
+    return;
+  }
+  next();
+}
+
+let credentialManagedExternally = false;
+
+/**
+ * Rejects in-UI password/recovery changes when the host owns credential rotation
+ * via SV2_UI_ADMIN_PASSWORD_FILE or SV2_UI_ADMIN_PASSWORD, so UI edits cannot
+ * silently drift out of sync and get overwritten on the next restart.
+ */
+function requireMutableCredential(
+  _req: express.Request,
+  res: express.Response,
+  next: express.NextFunction,
+): void {
+  if (credentialManagedExternally) {
+    res.status(403).json({
+      error: 'Admin password is managed by the host environment.',
+    });
+    return;
+  }
+  next();
 }
 
 app.use(express.json());
@@ -317,11 +374,14 @@ app.get('/api/auth/state', async (req, res) => {
       passwordSet: credential !== null,
       authenticated: sessions.isValid(getSessionToken(req)),
       recoveryKeySet: credential?.recoveryKey !== undefined,
+      credentialManagedExternally,
       // Only sent until a password exists. An unreadable state file reads as
-      // false instead of failing the request.
+      // false instead of failing the request. External stacks skip the wizard.
       needsSetup: credential
         ? undefined
-        : await loadState().then((state) => !state.configured, () => false),
+        : isExternalStack
+          ? false
+          : await loadState().then((state) => !state.configured, () => false),
     });
   } catch (error) {
     if (error instanceof CredentialError) {
@@ -337,7 +397,7 @@ app.get('/api/auth/state', async (req, res) => {
  * Only permitted while no password exists; afterwards it always 409s so it
  * cannot be used to take over a configured instance.
  */
-app.post('/api/auth/setup-password', async (req, res) => {
+app.post('/api/auth/setup-password', requireMutableCredential, async (req, res) => {
   try {
     const existing = await loadCredential(CREDENTIAL_FILE);
     if (existing) {
@@ -419,7 +479,7 @@ app.post('/api/auth/logout', (req, res) => {
  * the same-origin guard and rate-limited. The mining configuration is
  * preserved; only the credential file is rewritten.
  */
-app.post('/api/auth/recover', async (req, res) => {
+app.post('/api/auth/recover', requireMutableCredential, async (req, res) => {
   if (isRateLimited(recoverAttempts)) {
     res.setHeader('Retry-After', String(Math.ceil(RATE_WINDOW_MS / 1000)));
     return res.status(429).json({ error: 'Too many attempts. Try again later.' });
@@ -468,7 +528,7 @@ app.post('/api/auth/recover', async (req, res) => {
  * Requires the current password: a recovery key resets the password without
  * a session, so a session alone must not be enough to obtain one.
  */
-app.post('/api/auth/recovery-key/regenerate', async (req, res) => {
+app.post('/api/auth/recovery-key/regenerate', requireMutableCredential, async (req, res) => {
   try {
     const credential = await loadCredential(CREDENTIAL_FILE);
     if (!credential) {
@@ -500,7 +560,7 @@ app.post('/api/auth/recovery-key/regenerate', async (req, res) => {
  * Requires the current password and a new password that meets the minimum
  * length requirement. The recovery key is preserved.
  */
-app.post('/api/auth/change-password', async (req, res) => {
+app.post('/api/auth/change-password', requireMutableCredential, async (req, res) => {
   try {
     const { currentPassword, newPassword } = req.body as {
       currentPassword?: string;
@@ -542,6 +602,10 @@ app.post('/api/auth/change-password', async (req, res) => {
 });
 
 async function getCurrentStatus(): Promise<StatusResponse> {
+  if (isExternalStack) {
+    return externalStackTracker.getStatus(stackConfig);
+  }
+
   const state = await loadState();
   let containers: StatusResponse['containers'] = { translator: null, jdc: null };
   let dockerError: string | null = null;
@@ -586,6 +650,7 @@ async function getCurrentStatus(): Promise<StatusResponse> {
     activePool === null && activePoolTracker.isSoloFallback('jdc', pools);
 
   return {
+    stackMode: 'docker',
     configured: state.configured,
     running,
     degraded,
@@ -613,9 +678,17 @@ async function getCurrentStatus(): Promise<StatusResponse> {
  * GET /api/health - Health check
  */
 app.get('/api/health', async (_req, res) => {
+  if (isExternalStack) {
+    return res.json({
+      status: 'ok',
+      stackMode: 'external',
+    });
+  }
+
   const dockerOk = await isDockerAvailable();
   res.json({
     status: 'ok',
+    stackMode: 'docker',
     docker: dockerOk,
   });
 });
@@ -630,6 +703,7 @@ app.get('/api/status', async (_req, res) => {
     if (error instanceof SavedStateError) {
       console.error('Saved setup error:', error.message);
       const response: StatusResponse = {
+        stackMode: 'docker',
         // Treat unreadable saved data as configured to prevent the UI from
         // redirecting to a blank setup that could overwrite it.
         configured: true,
@@ -665,7 +739,7 @@ app.get('/api/status', async (_req, res) => {
 /**
  * GET /api/config - Get current configuration
  */
-app.get('/api/config', async (_req, res) => {
+app.get('/api/config', requireManagedStack, async (_req, res) => {
   try {
     const state = await loadState();
     res.json({
@@ -708,7 +782,8 @@ const BUILD_INFO = readBuildInfo(process.env, __dirname);
 app.get('/api/version', (_req, res) => {
   const info: VersionInfo = {
     ...BUILD_INFO,
-    sv2AppsVersions: getSv2AppsVersions(),
+    // In external mode sv2-ui does not select or run the sv2-apps images.
+    sv2AppsVersions: isExternalStack ? [] : getSv2AppsVersions(),
   };
   res.json(info);
 });
@@ -797,7 +872,7 @@ app.delete('/api/telegram', async (_req, res) => {
 /**
  * GET /api/miner-telemetry/suggestion - LAN subnet to prefill for miner telemetry
  */
-app.get('/api/miner-telemetry/suggestion', async (_req, res) => {
+app.get('/api/miner-telemetry/suggestion', requireManagedStack, async (_req, res) => {
   const address = await detectHostLanAddress();
   res.json({ cidr: minerTelemetryCidrForAddress(address) || null });
 });
@@ -805,7 +880,7 @@ app.get('/api/miner-telemetry/suggestion', async (_req, res) => {
 /**
  * POST /api/validate/bitcoin-socket - Check if a Bitcoin Core IPC socket is listening
  */
-app.post('/api/validate/bitcoin-socket', async (req, res) => {
+app.post('/api/validate/bitcoin-socket', requireManagedStack, async (req, res) => {
   const { socket_path } = req.body;
   if (!socket_path || typeof socket_path !== 'string') {
     return res.status(400).json({ valid: false, error: 'socket_path is required' });
@@ -819,7 +894,7 @@ app.post('/api/validate/bitcoin-socket', async (req, res) => {
 /**
  * POST /api/validate/bitcoin-rpc - Auto-discover Bitcoin Core RPC nodes
  */
-app.get('/api/validate/bitcoin-rpc', async (_req, res) => {
+app.get('/api/validate/bitcoin-rpc', requireManagedStack, async (_req, res) => {
   const results = await autoDiscoverBitcoinRpc();
   return res.json(results);
 });
@@ -829,7 +904,7 @@ app.get('/api/validate/bitcoin-rpc', async (_req, res) => {
  * through the same check every start runs, so the two can't disagree. Discovery
  * above only looks in the default data directories, which isn't enough here.
  */
-app.post('/api/validate/bitcoin-version', async (req, res) => {
+app.post('/api/validate/bitcoin-version', requireManagedStack, async (req, res) => {
   const { os, network, customDataDir, socket_path } = isJsonObject(req.body) ? req.body : {} as Record<string, unknown>;
 
   if (
@@ -914,7 +989,7 @@ async function applyNodeBitcoinCoreVersion(
 /**
  * PUT /api/config - Update configuration and restart with new values
  */
-app.put('/api/config', async (req, res) => {
+app.put('/api/config', requireManagedStack, async (req, res) => {
   if (!beginStackOperation('manual')) {
     return res.status(409).json(stackBusyResponse());
   }
@@ -990,7 +1065,7 @@ app.put('/api/config', async (req, res) => {
 /**
  * GET /api/logs/diagnostics - Get collated log diagnostics for the deployed stack
  */
-app.get('/api/logs/diagnostics', async (_req, res) => {
+app.get('/api/logs/diagnostics', requireManagedStack, async (_req, res) => {
   try {
     const state = await loadState();
     const response = await getLogDiagnostics(state.mode, state.configured);
@@ -1006,7 +1081,7 @@ app.get('/api/logs/diagnostics', async (_req, res) => {
  * Query params:
  *   ?tail=N  max lines per container (default 200, capped at 500)
  */
-app.get('/api/logs/raw', async (req, res) => {
+app.get('/api/logs/raw', requireManagedStack, async (req, res) => {
   try {
     const state = await loadState();
     const tailParam = parseInt(req.query.tail as string, 10);
@@ -1043,7 +1118,7 @@ app.get('/api/logs/raw', async (req, res) => {
  * line per container is held back while merging. Every line carries its own
  * `[container]` tag, so the file needs no per-container section headers.
  */
-app.get('/api/logs/download', async (_req, res) => {
+app.get('/api/logs/download', requireManagedStack, async (_req, res) => {
   try {
     const state = await loadState();
     const containers = getLogStreams(state.mode).flatMap((stream) => stream.containers);
@@ -1108,7 +1183,7 @@ app.get('/api/logs/download', async (_req, res) => {
 /**
  * POST /api/setup - Configure and start the stack
  */
-app.post('/api/setup', async (req, res) => {
+app.post('/api/setup', requireManagedStack, async (req, res) => {
   if (!beginStackOperation('manual')) {
     return res.status(409).json(stackBusyResponse());
   }
@@ -1171,7 +1246,7 @@ app.post('/api/setup', async (req, res) => {
 /**
  * POST /api/stop - Stop the stack
  */
-app.post('/api/stop', async (_req, res) => {
+app.post('/api/stop', requireManagedStack, async (_req, res) => {
   if (!beginStackOperation('manual')) {
     return res.status(409).json(stackBusyResponse());
   }
@@ -1198,7 +1273,7 @@ app.post('/api/stop', async (_req, res) => {
 /**
  * POST /api/restart - Restart the stack
  */
-app.post('/api/restart', async (_req, res) => {
+app.post('/api/restart', requireManagedStack, async (_req, res) => {
   if (!beginStackOperation('manual')) {
     return res.status(409).json(stackBusyResponse());
   }
@@ -1253,7 +1328,7 @@ app.post('/api/restart', async (_req, res) => {
 /**
  * POST /api/reset - Reset configuration (stop containers and delete config)
  */
-app.post('/api/reset', async (_req, res) => {
+app.post('/api/reset', requireManagedStack, async (_req, res) => {
   if (!beginStackOperation('manual')) {
     return res.status(409).json(stackBusyResponse());
   }
@@ -1283,20 +1358,6 @@ app.post('/api/reset', async (_req, res) => {
     finishStackOperation('manual');
   }
 });
-
-/**
- * Get the URL for connecting to a container's API.
- * Uses container name on sv2-network (Docker) or localhost (development).
- */
-function getContainerUrl(containerName: string, port: number): string {
-  // In Docker, containers are on sv2-network and can be reached by name
-  // In development, containers expose ports on localhost
-  // Try container name first (works when sv2-ui is on sv2-network)
-  // The container name is the hostname on the Docker network
-  return process.env.NODE_ENV === 'production'
-    ? `http://${containerName}:${port}`
-    : `http://localhost:${port}`;
-}
 
 type MonitoringGlobal = {
   sv1_clients?: { total_clients: number; total_hashrate: number } | null;
@@ -1476,8 +1537,8 @@ async function getTelegramActivitySnapshot(): Promise<TelegramActivitySnapshot> 
   }
 
   const isJdMode = status.mode === 'jd';
-  const translatorUrl = `${getContainerUrl('sv2-translator', TRANSLATOR_MONITORING_PORT)}/api/v1`;
-  const jdcUrl = `${getContainerUrl('sv2-jdc', JDC_MONITORING_PORT)}/api/v1`;
+  const translatorUrl = `${stackConfig.translatorMonitoringUrl}/api/v1`;
+  const jdcUrl = stackConfig.jdcMonitoringUrl ? `${stackConfig.jdcMonitoringUrl}/api/v1` : null;
   const context: MonitoringReadContext = {
     signal: AbortSignal.timeout(TELEGRAM_SNAPSHOT_TIMEOUT_MS),
     budget: { remainingItems: TELEGRAM_SNAPSHOT_MAX_ITEMS },
@@ -1496,13 +1557,13 @@ async function getTelegramActivitySnapshot(): Promise<TelegramActivitySnapshot> 
     fetchMonitoringJson<MonitoringGlobal>(`${translatorUrl}/global`, context),
     fetchAllMonitoringChannels<MonitoringServerChannel>(`${translatorUrl}/server/channels`, context),
     fetchAllMonitoringItems<MonitoringSv1Client>(`${translatorUrl}/sv1/clients`, context),
-    isJdMode
+    isJdMode && jdcUrl
       ? fetchMonitoringJson<MonitoringGlobal>(`${jdcUrl}/global`, context)
       : Promise.resolve(null),
-    isJdMode
+    isJdMode && jdcUrl
       ? fetchAllMonitoringChannels<MonitoringServerChannel>(`${jdcUrl}/server/channels`, context)
       : Promise.resolve(null),
-    isJdMode
+    isJdMode && jdcUrl
       ? fetchAllMonitoringItems<MonitoringClient>(`${jdcUrl}/clients`, context)
       : Promise.resolve(null),
   ]);
@@ -1545,7 +1606,7 @@ async function getTelegramActivitySnapshot(): Promise<TelegramActivitySnapshot> 
     ? jdcClients.filter((client) => client.client_kind !== 'translator_proxy')
     : null;
 
-  if (minerClients && !overClientLimit) {
+  if (minerClients && !overClientLimit && jdcUrl) {
     const downstreamResponses = await mapWithConcurrency(
       minerClients,
       TELEGRAM_MONITORING_CONCURRENCY,
@@ -1608,8 +1669,13 @@ async function getTelegramActivitySnapshot(): Promise<TelegramActivitySnapshot> 
     mode: status.mode,
     poolName: status.poolName,
     soloFallback: status.soloFallback,
-    // Same key as the dashboard's Best Difficulty tile (mode + active pool).
-    recordKey: status.poolName ? `${status.mode}:${status.poolName}` : null,
+    // Scoped to mode + active pool in Docker mode, or mode:external in external
+    // mode where active pool names are not derived from container logs.
+    recordKey: status.poolName
+      ? `${status.mode}:${status.poolName}`
+      : isExternalStack
+        ? `${status.mode}:external`
+        : null,
     stackId: getTelegramStackId(isJdMode, status.containers),
     activePoolIndex: status.activePoolIndex,
     hashrate: getTelegramHashrate(
@@ -1633,10 +1699,13 @@ async function getTelegramActivitySnapshot(): Promise<TelegramActivitySnapshot> 
 /**
  * Proxy requests to Translator monitoring API
  * This avoids CORS issues when the frontend is served from a different port
- * /translator-api/v1/global -> http://sv2-translator:9092/api/v1/global
+ * /translator-api/v1/global -> <translatorMonitoringUrl>/api/v1/global
  */
 app.use('/translator-api', async (req, res) => {
-  const targetUrl = `${getContainerUrl('sv2-translator', TRANSLATOR_MONITORING_PORT)}/api${req.url}`;
+  const targetUrl = buildMonitoringProxyUrl(stackConfig.translatorMonitoringUrl, req.url);
+  if (!targetUrl) {
+    return res.status(400).json({ error: 'Invalid monitoring API path' });
+  }
   try {
     const response = await fetch(targetUrl, {
       method: req.method,
@@ -1652,10 +1721,16 @@ app.use('/translator-api', async (req, res) => {
 
 /**
  * Proxy requests to JDC monitoring API
- * /jdc-api/v1/global -> http://sv2-jdc:9091/api/v1/global
+ * /jdc-api/v1/global -> <jdcMonitoringUrl>/api/v1/global
  */
 app.use('/jdc-api', async (req, res) => {
-  const targetUrl = `${getContainerUrl('sv2-jdc', JDC_MONITORING_PORT)}/api${req.url}`;
+  if (!stackConfig.jdcMonitoringUrl) {
+    return res.status(404).json({ error: 'JDC monitoring is not configured' });
+  }
+  const targetUrl = buildMonitoringProxyUrl(stackConfig.jdcMonitoringUrl, req.url);
+  if (!targetUrl) {
+    return res.status(400).json({ error: 'Invalid monitoring API path' });
+  }
   try {
     const response = await fetch(targetUrl, {
       method: req.method,
@@ -1770,51 +1845,92 @@ async function pollTelegramNotifications(): Promise<void> {
   }
 }
 
-app.listen(PORT, () => {
-  const dockerConnection = getDockerConnectionInfo();
-
-  console.log(`sv2-ui server running on http://localhost:${PORT}`);
-  console.log(`Config directory: ${CONFIG_DIR}`);
-  console.log(`Docker: ${dockerConnection.endpoint} (${dockerConnection.source})`);
-
-  if (process.env.NODE_ENV === 'production') {
-    console.log('');
-    console.log('┌─────────────────────────────────────────────────────┐');
-    console.log('│                                                     │');
-    console.log('│   ⛏️  SV2 UI is ready!                               │');
-    console.log('│                                                     │');
-    console.log(`│   Open in browser: http://localhost:${PORT}             │`);
-    console.log('│                                                     │');
-    console.log('└─────────────────────────────────────────────────────┘');
-    console.log('');
+async function startServer(): Promise<void> {
+  // Provision/sync any host-supplied admin password before opening the HTTP
+  // socket so there is never an unclaimed first-visit window.
+  try {
+    const hostPassword = await resolveHostAdminPassword(process.env);
+    if (hostPassword !== null) {
+      credentialManagedExternally = true;
+      const { updated } = await syncHostProvisionedCredential(CREDENTIAL_FILE, hostPassword);
+      // Clear the plaintext env var after hashing so it is not retained in process.env.
+      delete process.env.SV2_UI_ADMIN_PASSWORD;
+      console.log(
+        updated
+          ? 'Admin credential provisioned from host environment.'
+          : 'Admin credential verified against host environment.',
+      );
+    }
+  } catch (error) {
+    if (error instanceof CredentialError) {
+      console.error(`Admin credential error: ${error.message}`);
+      process.exit(1);
+    }
+    throw error;
   }
 
-  // Tighten the config directory on every boot. On an upgraded install whose
-  // stack is already running and drift-free, the auto-start reconciler returns
-  // before reaching any other ensureConfigDir call site, leaving an old
-  // permissive directory in place until the next mining restart.
-  void ensureConfigDir(CONFIG_DIR).catch((error) => {
-    console.warn('Could not restrict config directory permissions:', error);
-  });
+  const httpServer = app.listen(PORT, () => {
+    const addr = httpServer.address();
+    const listenPort = typeof addr === 'object' && addr ? addr.port : PORT;
+    console.log(`sv2-ui server running on http://localhost:${listenPort}`);
+    console.log(`Config directory: ${CONFIG_DIR}`);
+    if (isExternalStack) {
+      console.log(`Stack mode: external (${stackConfig.externalSetupMode})`);
+      console.log(`Translator monitoring: ${stackConfig.translatorMonitoringUrl}`);
+      if (stackConfig.jdcMonitoringUrl) {
+        console.log(`JDC monitoring: ${stackConfig.jdcMonitoringUrl}`);
+      }
+    } else {
+      const dockerConnection = getDockerConnectionInfo();
+      console.log(`Docker: ${dockerConnection.endpoint} (${dockerConnection.source})`);
+    }
 
-  // Keep configured mining services running across app/system restarts.
-  void autoStart.reconcile();
-  setInterval(() => {
-    void autoStart.reconcile();
-  }, AUTO_START_RETRY_INTERVAL_MS);
-  setInterval(() => {
-    void recoverTranslator();
-  }, TRANSLATOR_RECOVERY_INTERVAL_MS);
+    if (process.env.NODE_ENV === 'production') {
+      console.log('');
+      console.log('┌─────────────────────────────────────────────────────┐');
+      console.log('│                                                     │');
+      console.log('│   ⛏️  SV2 UI is ready!                               │');
+      console.log('│                                                     │');
+      console.log(`│   Open in browser: http://localhost:${listenPort}             │`);
+      console.log('│                                                     │');
+      console.log('└─────────────────────────────────────────────────────┘');
+      console.log('');
+    }
 
-  // Telegram notifications run in the local backend, so they keep working
-  // while the browser UI is closed.
-  void pollTelegramNotifications();
-  telegramMonitorTimer = setInterval(() => {
+    // Tighten the config directory on every boot. On an upgraded install whose
+    // stack is already running and drift-free, the auto-start reconciler returns
+    // before reaching any other ensureConfigDir call site, leaving an old
+    // permissive directory in place until the next mining restart.
+    void ensureConfigDir(CONFIG_DIR).catch((error) => {
+      console.warn('Could not restrict config directory permissions:', error);
+    });
+
+    if (!isExternalStack) {
+      // Keep configured mining services running across app/system restarts.
+      void autoStart.reconcile();
+      setInterval(() => {
+        void autoStart.reconcile();
+      }, AUTO_START_RETRY_INTERVAL_MS);
+      setInterval(() => {
+        void recoverTranslator();
+      }, TRANSLATOR_RECOVERY_INTERVAL_MS);
+    }
+
+    // Telegram notifications run in the local backend, so they keep working
+    // while the browser UI is closed.
     void pollTelegramNotifications();
-  }, TELEGRAM_POLL_INTERVAL_MS);
+    telegramMonitorTimer = setInterval(() => {
+      void pollTelegramNotifications();
+    }, TELEGRAM_POLL_INTERVAL_MS);
+  });
+}
+
+void startServer().catch((error) => {
+  console.error('Failed to start sv2-ui server:', error);
+  process.exit(1);
 });
 
-// Graceful shutdown: stop mining containers when sv2-ui exits
+// Graceful shutdown: stop managed mining containers when sv2-ui exits
 let isShuttingDown = false;
 
 async function shutdown(signal: string) {
@@ -1824,6 +1940,11 @@ async function shutdown(signal: string) {
   if (telegramMonitorTimer) {
     clearInterval(telegramMonitorTimer);
     telegramMonitorTimer = null;
+  }
+
+  if (isExternalStack) {
+    console.log(`\n${signal} received. Exiting (external mining stack untouched).`);
+    process.exit(0);
   }
 
   // Mining stops below. Tell Telegram first, but don't hold up the shutdown.

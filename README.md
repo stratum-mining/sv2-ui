@@ -56,6 +56,75 @@ can reach the device's web interface.
     `rm -f /app/data/config/credential.json`
   - **Dev:** delete `data/config/credential.json` from the project root
 
+### Host-Provisioned Admin Credentials
+
+Packagers and supervisors (such as StartOS, Umbrel, Docker Compose, or systemd)
+can provision and rotate the admin password before the UI is first opened, so
+the instance is never left unclaimed:
+
+- **Password file (preferred):** set `SV2_UI_ADMIN_PASSWORD_FILE` to a file
+  containing the admin password (minimum 8 characters; a single trailing
+  newline is stripped). On startup, `sv2-ui` hashes the password into
+  `CONFIG_DIR/credential.json` (`0600`) and updates it whenever the file
+  changes on restart.
+- **Environment variable:** set `SV2_UI_ADMIN_PASSWORD` (cleared from
+  `process.env` immediately after hashing at startup). Set only one of
+  `SV2_UI_ADMIN_PASSWORD_FILE` or `SV2_UI_ADMIN_PASSWORD`.
+- When either variable is used, in-app password changes and recovery keys are
+  disabled so host-managed credentials cannot drift out of sync.
+- **Direct `credential.json` provisioning:** a host can also write
+  `CONFIG_DIR/credential.json` directly before starting `sv2-ui`:
+
+  ```json
+  {
+    "version": 1,
+    "algorithm": "scrypt",
+    "salt": "<base64-encoded 16-byte random salt>",
+    "hash": "<base64-encoded 64-byte scrypt derived key>"
+  }
+  ```
+
+  Derived keys use Node.js `crypto.scrypt` defaults (`N=16384`, `r=8`, `p=1`,
+  `keylen=64`). An optional nested `recoveryKey` object uses the same schema.
+
+## External Stack Mode (No Docker)
+
+If another supervisor already runs Translator Proxy (and optionally JD Client)
+— for example StartOS, Docker Compose, systemd, Kubernetes, or Umbrel without
+Docker-in-Docker — run `sv2-ui` in external stack mode so it never touches a
+Docker daemon.
+
+Example against services on a shared Docker network (replace `translator` and
+`jdc` with your service hostnames, or use `--network host` on Linux with
+`http://127.0.0.1:9092` / `http://127.0.0.1:9091`):
+
+```bash
+docker run --rm \
+  --name sv2-ui \
+  --network my-sv2-network \
+  -p 8080:8080 \
+  -e SV2_UI_STACK=external \
+  -e TRANSLATOR_MONITORING_URL=http://translator:9092 \
+  -e JDC_MONITORING_URL=http://jdc:9091 \
+  -e SV2_UI_ADMIN_PASSWORD_FILE=/run/secrets/admin-password \
+  -v /path/to/admin-password:/run/secrets/admin-password:ro \
+  -v sv2-config:/app/data/config \
+  stratumv2/sv2-ui:main
+```
+
+- `SV2_UI_STACK=external` disables Docker orchestration, setup/config editing,
+  container log reading, and container shutdown hooks.
+- `TRANSLATOR_MONITORING_URL` and `JDC_MONITORING_URL` must be **base URLs**
+  without `/api` or `/api/v1` (e.g. `http://translator:9092`).
+- `TRANSLATOR_MONITORING_URL` is required in external mode (also supported as
+  an override in Docker mode).
+- `JDC_MONITORING_URL` is optional: omit it for Translator-only (No-JD) stacks,
+  or set it for JD stacks.
+- Service status reflects monitoring API reachability (`/api/v1/health`) rather
+  than upstream pool state (since JDC also serves `/api/v1/health` during solo
+  mining or solo fallback). Non-Docker features such as Appearance settings and
+  Telegram monitoring alerts continue to work.
+
 ### macOS (Docker Desktop)
 
 ```bash

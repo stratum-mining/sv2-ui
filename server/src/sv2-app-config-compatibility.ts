@@ -330,6 +330,23 @@ async function main(): Promise<void> {
       '/app/translator_sv2',
     );
 
+    const noVardiffSetup = baseSetup();
+    noVardiffSetup.translator!.enable_vardiff = false;
+    const noVardiffPrepared = prepareServiceConfig(noVardiffSetup);
+    if (noVardiffPrepared.kind !== 'ready') throw new Error('Could not prepare vardiff-off smoke-test configuration');
+    const noVardiffTranslatorConfig = noVardiffPrepared.files.find((file) => file.filename === 'translator.toml');
+    if (!noVardiffTranslatorConfig) throw new Error('No vardiff-off Translator configuration was generated');
+    const noVardiffTranslatorPath = path.join(configDir, `no-vardiff-${noVardiffTranslatorConfig.filename}`);
+    await writeFile(noVardiffTranslatorPath, noVardiffTranslatorConfig.contents);
+
+    await checkGeneratedConfig(
+      'no-JD Translator config with vardiff disabled',
+      SV2_APP_IMAGES.translatorNoJd,
+      noVardiffTranslatorPath,
+      '/config/translator.toml',
+      '/app/translator_sv2',
+    );
+
     const jdPrepared = prepareServiceConfig(jdSetup(SUPPORTED_BITCOIN_CORE_VERSIONS[0]));
     if (jdPrepared.kind !== 'ready') throw new Error('Could not prepare JD smoke-test configuration');
     const jdTranslatorConfig = jdPrepared.files.find((file) => file.filename === 'translator.toml');

@@ -12,12 +12,14 @@ export interface AdvancedMiningConfigValues {
   sharesPerMinute: string;
   downstreamExtranonce2Size: string;
   verifyPayout: boolean;
+  enableVardiff: boolean;
 }
 
 interface ParsedAdvancedMiningConfigValues {
   sharesPerMinute: number;
   downstreamExtranonce2Size: number;
   verifyPayout: boolean;
+  enableVardiff: boolean;
 }
 
 interface AdvancedMiningConfigFormProps {
@@ -25,6 +27,7 @@ interface AdvancedMiningConfigFormProps {
   value: AdvancedMiningConfigValues;
   onChange: (value: AdvancedMiningConfigValues) => void;
   showCoinbaseVerification?: boolean;
+  showVardiff?: boolean;
 }
 
 function isPositiveNumber(value: string): boolean {
@@ -49,6 +52,7 @@ export function createAdvancedMiningConfigValues(
       translator?.downstream_extranonce2_size ?? DEFAULT_DOWNSTREAM_EXTRANONCE2_SIZE,
     ),
     verifyPayout: translator?.verify_payout ?? true,
+    enableVardiff: translator?.enable_vardiff !== false,
   };
 }
 
@@ -66,6 +70,20 @@ export function parseAdvancedMiningConfigValues(
       ? Number(value.downstreamExtranonce2Size)
       : DEFAULT_DOWNSTREAM_EXTRANONCE2_SIZE,
     verifyPayout: value.verifyPayout,
+    enableVardiff: value.enableVardiff,
+  };
+}
+
+/** Turning vardiff off locks the share rate, so an invalid one is reset: it could not be corrected. */
+export function setVardiffEnabled(
+  value: AdvancedMiningConfigValues,
+  enabled: boolean,
+): AdvancedMiningConfigValues {
+  const resetShareRate = !enabled && !isPositiveNumber(value.sharesPerMinute);
+  return {
+    ...value,
+    enableVardiff: enabled,
+    ...(resetShareRate ? { sharesPerMinute: String(DEFAULT_SHARES_PER_MINUTE) } : {}),
   };
 }
 
@@ -75,7 +93,12 @@ export function AdvancedMiningConfigForm({
   value,
   onChange,
   showCoinbaseVerification = false,
+  showVardiff = false,
 }: AdvancedMiningConfigFormProps) {
+  // Without the switch vardiff is always on, so a stored "off" must not lock the share rate.
+  const sharesPerMinuteDisabled = showVardiff && !value.enableVardiff;
+  const vardiffLabelId = `${idPrefix}-vardiff-label`;
+  const vardiffDescriptionId = `${idPrefix}-vardiff-description`;
   const sharesPerMinuteValid = isPositiveNumber(value.sharesPerMinute);
   const downstreamExtranonce2SizeValid = isValidDownstreamExtranonce2Size(
     value.downstreamExtranonce2Size,
@@ -108,6 +131,25 @@ export function AdvancedMiningConfigForm({
         </div>
       )}
 
+      {showVardiff && (
+        <div className="flex items-center justify-between gap-4 rounded-lg border border-border/50 bg-muted/20 px-3 py-2.5">
+          <div className="min-w-0 space-y-0.5">
+            <p id={vardiffLabelId} className="text-xs font-medium">Variable Difficulty</p>
+            <p id={vardiffDescriptionId} className="text-xs text-muted-foreground">
+              Adjust each miner&apos;s difficulty to its hashrate. When disabled, the pool sets it.
+            </p>
+          </div>
+          <Switch
+            id={`${idPrefix}-vardiff-switch`}
+            checked={value.enableVardiff}
+            onCheckedChange={(checked) => onChange(setVardiffEnabled(value, checked))}
+            aria-labelledby={vardiffLabelId}
+            aria-describedby={vardiffDescriptionId}
+            className="shrink-0"
+          />
+        </div>
+      )}
+
       <div className="grid gap-3 sm:grid-cols-2">
         <div className="min-w-0">
           <label htmlFor={sharesPerMinuteId} className="mb-1 block text-xs font-medium">
@@ -120,9 +162,10 @@ export function AdvancedMiningConfigForm({
             step="0.1"
             value={value.sharesPerMinute}
             onChange={(event) => onChange({ ...value, sharesPerMinute: event.target.value })}
+            disabled={sharesPerMinuteDisabled}
             aria-describedby={sharesPerMinuteDescriptionId}
             aria-invalid={!sharesPerMinuteValid}
-            className="h-9 w-full rounded-lg border border-input bg-background px-3 text-sm outline-none transition-all focus-visible:border-primary focus-visible:ring-2 focus-visible:ring-primary/15"
+            className="h-9 w-full rounded-lg border border-input bg-background px-3 text-sm outline-none transition-all focus-visible:border-primary focus-visible:ring-2 focus-visible:ring-primary/15 disabled:cursor-not-allowed disabled:opacity-50"
           />
           {!sharesPerMinuteValid ? (
             <FieldError message="Enter a value greater than 0." className="mt-1" id={sharesPerMinuteDescriptionId} />

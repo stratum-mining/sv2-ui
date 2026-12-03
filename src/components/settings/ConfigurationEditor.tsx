@@ -219,7 +219,7 @@ export function ConfigurationEditor({
       const configIsSoloPool = config.miningMode === 'solo' && config.mode === 'no-jd';
       const parsedAdvancedConfig = parseAdvancedMiningConfigValues(editAdvanced);
       updated.translator = {
-        enable_vardiff: true,
+        enable_vardiff: parsedAdvancedConfig.enableVardiff,
         aggregate_channels: config.translator.aggregate_channels,
         ...(configIsSoloPool ? { verify_payout: parsedAdvancedConfig.verifyPayout } : {}),
         min_hashrate: config.translator.min_hashrate,
@@ -237,6 +237,7 @@ export function ConfigurationEditor({
   const isSoloMode = activeMiningMode === 'solo';
   const isSovereignSolo = isSoloMode && isJdMode;
   const isSoloPool = isSoloMode && activeMode === 'no-jd';
+  const showVardiff = activeMode === 'no-jd';
   const bitcoinCoreVersion = normalizeBitcoinCoreVersion(config.bitcoin?.core_version);
   const templateModeLabel = isSoloMode
     ? isJdMode
@@ -634,6 +635,14 @@ export function ConfigurationEditor({
           disabled={isSaving || (editing !== null && editing !== 'advanced')}
           display={
             <div className="grid gap-1 text-xs text-muted-foreground">
+              {showVardiff && (
+                <p>
+                  Variable difficulty:{' '}
+                  <span className="font-mono text-foreground">
+                    {config.translator.enable_vardiff !== false ? 'Enabled' : 'Disabled'}
+                  </span>
+                </p>
+              )}
               <p>
                 Shares/min:{' '}
                 <span className="font-mono text-foreground">
@@ -663,6 +672,7 @@ export function ConfigurationEditor({
                 value={editAdvanced}
                 onChange={setEditAdvanced}
                 showCoinbaseVerification={isSoloPool}
+                showVardiff={showVardiff}
               />
             )
           }

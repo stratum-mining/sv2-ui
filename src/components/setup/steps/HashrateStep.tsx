@@ -76,7 +76,7 @@ export function HashrateStep({ data, updateData, onNext }: StepProps) {
     updateData({
       miner_telemetry_cidr: normalizeMinerTelemetryCidr(minerTelemetryCidr),
       translator: {
-        enable_vardiff: true,
+        enable_vardiff: parsedAdvancedConfig.enableVardiff,
         aggregate_channels: data.translator?.aggregate_channels ?? false,
         ...(isSoloPool ? { verify_payout: parsedAdvancedConfig.verifyPayout } : {}),
         min_hashrate: hashrate,
@@ -196,6 +196,7 @@ export function HashrateStep({ data, updateData, onNext }: StepProps) {
               value={advancedConfig}
               onChange={setAdvancedConfig}
               showCoinbaseVerification={isSoloPool}
+              showVardiff={data.mode === 'no-jd'}
             />
           </div>
         )}

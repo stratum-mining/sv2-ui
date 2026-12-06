@@ -29,7 +29,7 @@ export function Settings() {
   const { status: connectionStatus, statusLabel: connectionLabel, activePoolAddress, activePoolPort, activePoolAuthorityPublicKey, activePoolIndex, uptime, translatorFailing: headerTranslatorFailing } = useConnectionStatus();
   const { mode } = useSetupStatus();
   const isJdMode = mode === 'jd';
-  const { recoveryKeySet, regenerateRecoveryKey, changePassword } = useAuth();
+  const { recoveryKeySet, credentialManagedExternally, regenerateRecoveryKey, changePassword } = useAuth();
   const [revealedKey, setRevealedKey] = useState<string | null>(null);
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
@@ -264,6 +264,24 @@ export function Settings() {
           </TabsContent>
 
           <TabsContent value="security">
+            {credentialManagedExternally ? (
+              <div className="space-y-6 animate-in slide-in-from-bottom-2 duration-300">
+                <Card className="glass-card shadow-md">
+                  <CardHeader>
+                    <CardTitle>Externally managed password</CardTitle>
+                    <CardDescription>
+                      The admin password for this instance is provisioned by the host environment.
+                    </CardDescription>
+                  </CardHeader>
+                  <CardContent>
+                    <p className="text-sm text-muted-foreground">
+                      Change or rotate the password through your host platform configuration.
+                      In-app password changes and recovery keys are disabled so credentials stay in sync.
+                    </p>
+                  </CardContent>
+                </Card>
+              </div>
+            ) : (
             <div className="space-y-6 animate-in slide-in-from-bottom-2 duration-300">
               <Card className="glass-card shadow-md">
                 <CardHeader>
@@ -390,6 +408,7 @@ export function Settings() {
                 </CardContent>
               </Card>
             </div>
+            )}
           </TabsContent>
 
           <TabsContent value="experimental">

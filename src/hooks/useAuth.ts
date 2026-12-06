@@ -6,6 +6,7 @@ export interface AuthState {
   passwordSet: boolean;
   authenticated: boolean;
   recoveryKeySet: boolean;
+  credentialManagedExternally?: boolean;
   needsSetup: boolean;
 }
 
@@ -21,6 +22,7 @@ async function fetchAuthState(): Promise<AuthState> {
     passwordSet: data.passwordSet,
     authenticated: data.authenticated,
     recoveryKeySet: data.recoveryKeySet ?? false,
+    credentialManagedExternally: data.credentialManagedExternally ?? false,
     needsSetup: data.needsSetup ?? false,
   };
 }
@@ -156,6 +158,7 @@ export function useAuth() {
     passwordSet: query.data?.passwordSet ?? false,
     authenticated: query.data?.authenticated ?? false,
     recoveryKeySet: query.data?.recoveryKeySet ?? false,
+    credentialManagedExternally: query.data?.credentialManagedExternally ?? false,
     needsSetup: query.data?.needsSetup ?? false,
     login,
     createPassword,

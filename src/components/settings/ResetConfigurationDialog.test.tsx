@@ -22,6 +22,7 @@ async function mountDialog(
   respond: () => Response,
   calls: { reset: number; close: number },
   requests: RecordedRequest[],
+  credentialManagedExternally = false,
 ) {
   t.mock.method(globalThis, 'fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
     const headers = new Headers(init?.headers);
@@ -48,6 +49,7 @@ async function mountDialog(
         title="Reset configuration?"
         description="This deletes the saved setup."
         confirmLabel="Reset configuration"
+        credentialManagedExternally={credentialManagedExternally}
         onClose={() => {
           calls.close += 1;
         }}
@@ -136,4 +138,12 @@ test('can confirm with the recovery key and shows a refused secret', async (t) =
     contentType: 'application/json',
   }]);
   assert.match(dialog.text(), /Current password or recovery key is incorrect\./);
+});
+
+test('does not offer a recovery key when the host manages the password', async (t) => {
+  const calls = { reset: 0, close: 0 };
+  const dialog = await mountDialog(t, () => Response.json({ success: true }), calls, [], true);
+
+  assert.match(dialog.text(), /Current password/);
+  assert.doesNotMatch(dialog.text(), /recovery key/i);
 });

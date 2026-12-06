@@ -139,6 +139,15 @@ export interface MiningAppState {
   message: string | null;
 }
 
+/**
+ * What the Translator and JDC say about themselves, when sv2-ui does not run
+ * them. `jdc` is null when no JDC address is configured.
+ */
+export interface MiningAppStates {
+  translator: MiningAppState;
+  jdc: MiningAppState | null;
+}
+
 export interface VersionInfo {
   /**
    * The sv2-ui release tag the image was built from, `main` for development

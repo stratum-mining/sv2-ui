@@ -1,4 +1,4 @@
-import type { MiningMode, SetupMode, HealthStatus, PoolConfig, BitcoinConfig, JdcConfig, TranslatorConfig, SetupData, ServerCapabilities } from '@sv2-ui/shared';
+import type { MiningMode, SetupMode, HealthStatus, PoolConfig, BitcoinConfig, JdcConfig, TranslatorConfig, SetupData, ServerCapabilities, MiningAppStates } from '@sv2-ui/shared';
 import type { ServiceConfigIssue } from './service-config.js';
 
 export type { PoolConfig, BitcoinConfig, JdcConfig, TranslatorConfig, SetupData, ServerCapabilities };
@@ -51,6 +51,11 @@ export interface StatusResponse {
     translator: ContainerStatus | null;
     jdc: ContainerStatus | null;
   };
+  /**
+   * What the Translator and JDC say about themselves, when sv2-ui does not
+   * run them. Null with Docker, where the banners say why mining stopped.
+   */
+  appStates: MiningAppStates | null;
 }
 
 export interface SetupResponse {

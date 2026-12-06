@@ -26,6 +26,8 @@ const cases: Array<[string, AuthState, string]> = [
     { passwordSet: false, authenticated: false, recoveryKeySet: false, needsSetup: true }, '>Start</button>'],
   ['configured install without a password goes straight to creating one',
     { passwordSet: false, authenticated: false, recoveryKeySet: false, needsSetup: false }, 'Protect your mining setup'],
+  ['host-managed install with a missing credential file does not offer password creation',
+    { passwordSet: false, authenticated: false, recoveryKeySet: false, credentialManagedExternally: true, needsSetup: false }, 'Admin credential unavailable'],
   ['an existing password always requires login',
     { passwordSet: true, authenticated: false, recoveryKeySet: false, needsSetup: true }, 'Unlock sv2-ui'],
   ['a valid session renders the app',

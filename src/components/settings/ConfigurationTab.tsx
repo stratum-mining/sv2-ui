@@ -5,6 +5,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Button } from '@/components/ui/button';
 import { Alert } from '@/components/ui/alert';
 import { ConnectionAlert } from '@/components/ui/connection-alert';
+import { useAuth } from '@/hooks/useAuth';
 import { useSetupStatus } from '@/hooks/useSetupStatus';
 import { useControlApi, getCurrentConfig } from '@/hooks/useControlApi';
 import { clearDashboardClientState, requestDashboardClearOnSetup } from '@/lib/dashboardState';
@@ -30,6 +31,7 @@ const SETUP_TARGET_STEP_STORAGE_KEY = 'sv2-ui-setup-target-step';
 export function ConfigurationTab() {
   const [, navigate] = useLocation();
   const queryClient = useQueryClient();
+  const { credentialManagedExternally } = useAuth();
   const [config, setConfig] = useState<SetupData | null>(null);
   const [loading, setLoading] = useState(true);
   const {
@@ -337,8 +339,9 @@ export function ConfigurationTab() {
       {isResetDialogOpen && (
         <ResetConfigurationDialog
           title="Reset configuration?"
-          description="This deletes the saved setup, the generated service files, your password and recovery key, and the Telegram pairing. All services stop and the app returns to first-run setup. This cannot be undone."
+          description={`This deletes the saved setup, the generated service files, ${credentialManagedExternally ? '' : 'your password and recovery key, '}and the Telegram pairing. All services stop and the app returns to first-run setup. This cannot be undone.`}
           confirmLabel="Reset configuration"
+          credentialManagedExternally={credentialManagedExternally}
           onClose={() => setIsResetDialogOpen(false)}
           onReset={handleResetSuccess}
         />

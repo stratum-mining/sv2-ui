@@ -141,6 +141,13 @@ function resolveDockerConnection(): DockerConnectionConfig {
 
 
 
+export class DockerDisabledError extends Error {
+  constructor(message = 'Docker access is disabled.') {
+    super(message);
+    this.name = 'DockerDisabledError';
+  }
+}
+
 export function normalizeDockerError(error: unknown): Error {
   if (!(error instanceof Error)) {
     return new Error(String(error));
@@ -156,16 +163,18 @@ export function normalizeDockerError(error: unknown): Error {
       'statusCode' in error && (error as { statusCode?: unknown }).statusCode === 404 &&
       typeof (error as { json?: { message?: unknown } }).json?.message !== 'string'
     ) {
+      const activeConnection = getDockerConnection();
       return new DockerConnectionError(
-        `The endpoint at ${dockerConnection.endpoint} (${dockerConnection.source}) is not a Docker daemon (HTTP 404).`,
+        `The endpoint at ${activeConnection.endpoint} (${activeConnection.source}) is not a Docker daemon (HTTP 404).`,
         { cause: error }
       );
     }
     return error as Error;
   }
 
-  const endpoint = dockerConnection.endpoint;
-  const source = dockerConnection.source;
+  const activeConnection = getDockerConnection();
+  const endpoint = activeConnection.endpoint;
+  const source = activeConnection.source;
 
   if (code === 'ABORT_ERR') {
     return new DockerConnectionError(
@@ -177,7 +186,7 @@ export function normalizeDockerError(error: unknown): Error {
 
   let helpText = '';
   const isSSH = ('level' in error) || endpoint.startsWith('ssh://');
-  const isSocket = 'socketPath' in dockerConnection.options;
+  const isSocket = 'socketPath' in activeConnection.options;
 
   if (isSSH) {
     helpText = 'Ensure the SSH user, key, and host are correct and that the remote Docker daemon is accessible.';
@@ -216,12 +225,48 @@ export function normalizeDockerError(error: unknown): Error {
   );
 }
 
-let dockerConnection = resolveDockerConnection();
-let docker = new Docker(dockerConnection.options);
+// Initialized lazily and guarded by `dockerEnabled` so disabling Docker
+// guarantees no host socket is probed and no Docker client is constructed,
+// even if a caller forgets to check capabilities first.
+let dockerEnabled = true;
+let dockerConnection: DockerConnectionConfig | null = null;
+let dockerClient: Docker | null = null;
+
+export function setDockerEnabled(enabled: boolean): void {
+  dockerEnabled = enabled;
+  if (!enabled) {
+    dockerConnection = null;
+    dockerClient = null;
+  }
+}
+
+function assertDockerEnabled(): void {
+  if (!dockerEnabled) {
+    throw new DockerDisabledError();
+  }
+}
+
+function getDockerConnection(): DockerConnectionConfig {
+  assertDockerEnabled();
+  if (!dockerConnection) {
+    dockerConnection = resolveDockerConnection();
+  }
+  return dockerConnection;
+}
+
+function getDocker(): Docker {
+  assertDockerEnabled();
+  if (!dockerClient) {
+    dockerClient = new Docker(getDockerConnection().options);
+  }
+  return dockerClient;
+}
 
 function refreshDockerConnection(): void {
+  assertDockerEnabled();
   const nextConnection = resolveDockerConnection();
   if (
+    dockerConnection &&
     nextConnection.endpoint === dockerConnection.endpoint &&
     nextConnection.source === dockerConnection.source
   ) {
@@ -229,7 +274,7 @@ function refreshDockerConnection(): void {
   }
 
   dockerConnection = nextConnection;
-  docker = new Docker(dockerConnection.options);
+  dockerClient = new Docker(dockerConnection.options);
 }
 
 const NETWORK_NAME = CONTAINER_NAMES.network;
@@ -275,9 +320,10 @@ async function miningContainerLogConfig(): Promise<MiningContainerLogConfig> {
 // must not block creating the container at all.
 async function defaultLoggingDriver(): Promise<string | null> {
   try {
-    const info = await docker.info();
+    const info = await getDocker().info();
     return info.LoggingDriver ?? null;
   } catch (error) {
+    if (error instanceof DockerDisabledError) throw error;
     console.error('Could not read the daemon logging driver:', error);
     return null;
   }
@@ -285,7 +331,7 @@ async function defaultLoggingDriver(): Promise<string | null> {
 
 export function getDockerConnectionInfo(): DockerConnectionConfig {
   refreshDockerConnection();
-  return dockerConnection;
+  return getDockerConnection();
 }
 
 export function isRunningInsideDocker(): boolean {
@@ -336,6 +382,7 @@ export function getBitcoinRpcProbeTransports(): BitcoinRpcProbeTransport[] {
 export async function autoDiscoverBitcoinRpc(
   networks: readonly BitcoinNetwork[] = getDiscoveryNetworks(),
 ): Promise<BitcoinRpcDiscoveryResult[]> {
+  assertDockerEnabled();
   const osPaths = Object.values(DEFAULT_BITCOIN_PATHS).map(expandHomePath);
 
   for (const dataDir of osPaths) {
@@ -393,6 +440,7 @@ function getJdcContainerSocketPath(network: string): string {
 export async function probeBitcoinSocketWithDocker(
   socketPath: string,
 ): Promise<BitcoinSocketValidationResult> {
+  assertDockerEnabled();
   const containerSocketPath = "/tmp/bitcoin/node.sock";
 
   try {
@@ -422,6 +470,7 @@ export async function probeBitcoinRpcWithDocker(
   dataDir: string,
   network: BitcoinNetwork,
 ): Promise<BitcoinRpcValidationResult> {
+  assertDockerEnabled();
   const containerDataDir = "/tmp/bitcoin";
   const rpcPort = RPC_PORTS[network];
 
@@ -486,7 +535,7 @@ async function runBitcoinRpcProbeContainer({
   let container: Docker.Container | null = null;
 
   try {
-    container = await docker.createContainer({
+    container = await getDocker().createContainer({
       Image: BITCOIN_PROBE_IMAGE,
       Entrypoint: ['node'],
       Cmd: ['-e', bitcoinRpcValidatorScript, containerDataDir, network, transport.host, String(rpcPort)],
@@ -563,16 +612,17 @@ const VM_ENGINE_PATTERN = /docker desktop|orbstack|colima/i;
  * network. Returns null when the address cannot be read.
  */
 export async function detectHostLanAddress(): Promise<string | null> {
+  assertDockerEnabled();
   let container: Docker.Container | null = null;
 
   try {
     if (!isRunningInsideDocker()) return await localHostLanAddress();
 
-    const info = await docker.info();
+    const info = await getDocker().info();
     if (VM_ENGINE_PATTERN.test(`${info.Name} ${info.OperatingSystem}`)) return null;
 
     await pullImage(BITCOIN_PROBE_IMAGE);
-    container = await docker.createContainer({
+    container = await getDocker().createContainer({
       Image: BITCOIN_PROBE_IMAGE,
       Entrypoint: ['node'],
       Cmd: ['-e', hostNetworkProbeScript],
@@ -611,7 +661,7 @@ async function checkSocketExists(
 ): Promise<boolean> {
   let container: Docker.Container | null = null;
   try {
-    container = await docker.createContainer({
+    container = await getDocker().createContainer({
       Image: BITCOIN_PROBE_IMAGE,
       Entrypoint: ['node'],
       Cmd: ['-e', bitcoinSocketExistsScript, containerSocketPath],
@@ -654,7 +704,7 @@ async function validateSocketWithDocker(
   let container: Docker.Container | null = null;
 
   try {
-    container = await docker.createContainer({
+    container = await getDocker().createContainer({
       Image: BITCOIN_PROBE_IMAGE,
       Entrypoint: ['node'],
       Cmd: ['-e', bitcoinSocketValidatorScript, containerSocketPath, "1000", socketPath],
@@ -766,7 +816,7 @@ export async function readContainerLogs(
   refreshDockerConnection();
 
   try {
-    const dockerContainer = docker.getContainer(LOG_CONTAINER_NAMES[container]);
+    const dockerContainer = getDocker().getContainer(LOG_CONTAINER_NAMES[container]);
     // Both calls are bounded. An abort on only one of them leaves a hung
     // request poisoning every caller that shares the resulting promise, long
     // after Docker became reachable again.
@@ -905,7 +955,7 @@ export async function streamContainerLogText(
 ): Promise<ContainerLogExportStats> {
   refreshDockerConnection();
 
-  const dockerContainer = docker.getContainer(LOG_CONTAINER_NAMES[container]);
+  const dockerContainer = getDocker().getContainer(LOG_CONTAINER_NAMES[container]);
 
   // Both halves of the open are bounded, and the client leaving is honoured
   // even before there is a stream to destroy. Neither `inspect()` nor the dial
@@ -1087,6 +1137,7 @@ export async function streamContainerLogText(
  * Ensure the sv2 network exists
  */
 async function ensureNetwork(): Promise<void> {
+  const docker = getDocker();
   try {
     const network = docker.getNetwork(NETWORK_NAME);
     await network.inspect();
@@ -1104,6 +1155,7 @@ async function ensureNetwork(): Promise<void> {
  * This is needed for the proxy to communicate with Translator/JDC monitoring APIs.
  */
 async function connectSv2UiToNetwork(): Promise<void> {
+  const docker = getDocker();
   try {
     // Find sv2-ui container (could be named sv2-ui or sv2-ui-test)
     const containers = await docker.listContainers({ all: true });
@@ -1138,6 +1190,7 @@ async function connectSv2UiToNetwork(): Promise<void> {
  * every start/retry once the image has already been pulled.
  */
 async function pullImage(imageName: string): Promise<void> {
+  const docker = getDocker();
   try {
     await docker.getImage(imageName).inspect();
     return;
@@ -1163,7 +1216,7 @@ async function pullImage(imageName: string): Promise<void> {
  */
 async function removeContainer(name: string): Promise<void> {
   try {
-    const container = docker.getContainer(name);
+    const container = getDocker().getContainer(name);
     const info = await container.inspect();
     if (info.State.Running) {
       await container.stop();
@@ -1183,7 +1236,7 @@ async function removeContainer(name: string): Promise<void> {
  */
 async function getContainerStatus(name: string): Promise<ContainerStatus | null> {
   try {
-    const container = docker.getContainer(name);
+    const container = getDocker().getContainer(name);
     const info = await container.inspect({ abortSignal: AbortSignal.timeout(DOCKER_CALL_TIMEOUT_MS) });
 
     let status: HealthStatus = 'stopped';
@@ -1226,7 +1279,7 @@ export async function startTranslator(configPath: string, image: string): Promis
     ? [`${CONFIG_VOLUME}:/config:ro`]
     : [`${configPath}:/config/translator.toml:ro`];
 
-  const container = await docker.createContainer({
+  const container = await getDocker().createContainer({
     Image: image,
     name: TRANSLATOR_CONTAINER,
     Entrypoint: ['/app/translator_sv2'],
@@ -1281,7 +1334,7 @@ export async function startJdc(
       `${bitcoinSocketPath}:${containerSocketPath}:ro`,
     ];
 
-  const container = await docker.createContainer({
+  const container = await getDocker().createContainer({
     Image: image,
     name: JDC_CONTAINER,
     Entrypoint: ['/app/jd_client_sv2'],
@@ -1400,7 +1453,7 @@ export async function getStackStatus(mode: 'jd' | 'no-jd' | null): Promise<{
 }
 
 function pingDocker(): Promise<void> {
-  return (docker.ping as (opts: { abortSignal: AbortSignal }) => Promise<void>)({
+  return (getDocker().ping as (opts: { abortSignal: AbortSignal }) => Promise<void>)({
     abortSignal: AbortSignal.timeout(DOCKER_CALL_TIMEOUT_MS),
   });
 }
@@ -1409,6 +1462,7 @@ function pingDocker(): Promise<void> {
  * Check if Docker is available
  */
 export async function isDockerAvailable(): Promise<boolean> {
+  assertDockerEnabled();
   try {
     refreshDockerConnection();
     await pingDocker();

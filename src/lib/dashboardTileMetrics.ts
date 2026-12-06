@@ -59,3 +59,36 @@ export function tileMetricEntries(
     })),
   ];
 }
+
+/**
+ * Per-worker Best Diff is shown only when the backend knows the Translator
+ * runs with `aggregate_channels = false`. When channels are aggregated (`true`)
+ * or unknown (`null`), SV1 miners get local channel IDs (1, 2, 3, ...) that can
+ * collide with the pool-assigned shared upstream channel ID on `/server/channels`
+ * and misattribute the whole farm's best difficulty to a single miner.
+ */
+export function canShowWorkerBestDiff(
+  translatorAggregatesChannels: boolean | null | undefined,
+): boolean {
+  return translatorAggregatesChannels === false;
+}
+
+export function sv1BestDiffByChannel(
+  translatorServerChannels: ServerChannelsResponse | undefined,
+  translatorAggregatesChannels: boolean | null | undefined,
+): Map<number, number> {
+  const bestDiffByChannelId = new Map<number, number>();
+  if (!translatorServerChannels || !canShowWorkerBestDiff(translatorAggregatesChannels)) {
+    return bestDiffByChannelId;
+  }
+
+  for (const channel of [
+    ...translatorServerChannels.extended_channels,
+    ...translatorServerChannels.standard_channels,
+  ]) {
+    const currentBestDiff = bestDiffByChannelId.get(channel.channel_id) ?? 0;
+    bestDiffByChannelId.set(channel.channel_id, Math.max(currentBestDiff, channel.best_diff));
+  }
+
+  return bestDiffByChannelId;
+}

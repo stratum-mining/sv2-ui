@@ -1609,3 +1609,41 @@ test('a Docker restart is reported, and the stack restart after it', async (t) =
     '🔄 SV2 mining restarted',
   ]);
 });
+
+test('/settings omits pool failover and rejects toggling it when pool diagnostics are unavailable', async (t) => {
+  const { settingsFile } = await pairService(t);
+  const telegram = createTelegramFetch();
+  const service = new TelegramService(settingsFile, telegram.fetchImplementation, {
+    poolChangeAvailable: false,
+  });
+
+  telegram.enqueue('getUpdates', [{
+    update_id: 200,
+    message: {
+      message_id: 10,
+      text: '/settings',
+      chat: { id: 987, type: 'private', first_name: 'Miner' },
+    },
+  }]);
+  await service.poll(async () => snapshot());
+
+  const settingsCall = telegram.callsFor('sendMessage').at(-1);
+  assert.ok(settingsCall);
+  assert.doesNotMatch(String(settingsCall.body.text), /pool failover/i);
+  const keyboardJson = JSON.stringify(settingsCall.body.reply_markup);
+  assert.doesNotMatch(keyboardJson, /Pool failover/);
+  assert.doesNotMatch(keyboardJson, /sv2:toggle:pool/);
+
+  telegram.enqueue('getUpdates', [{
+    update_id: 201,
+    callback_query: {
+      id: 'pool-cb',
+      data: 'sv2:toggle:pool',
+      message: { message_id: 11, chat: { id: 987, type: 'private', first_name: 'Miner' } },
+    },
+  }]);
+  await service.poll(async () => snapshot());
+  const answerCall = telegram.callsFor('answerCallbackQuery').at(-1);
+  assert.equal(answerCall?.body.text, 'This alert option is no longer available.');
+  assert.equal((await service.getSettings()).notifyOnPoolChange, true);
+});

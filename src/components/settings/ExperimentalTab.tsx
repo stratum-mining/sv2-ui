@@ -15,6 +15,7 @@ import { FieldError } from '@/components/ui/field-error';
 import { Label } from '@/components/ui/label';
 import { PasswordInput } from '@/components/ui/password-input';
 import { Switch } from '@/components/ui/switch';
+import { useSetupStatus } from '@/hooks/useSetupStatus';
 import { useTelegram, type TelegramSettings } from '@/hooks/useTelegram';
 
 type AlertOptionKey = Extract<keyof TelegramSettings, `notifyOn${string}`>;
@@ -27,6 +28,14 @@ const ALERT_OPTIONS: ReadonlyArray<{ key: AlertOptionKey; title: string }> = [
   { key: 'notifyOnWorkerChange', title: 'Worker changes' },
   { key: 'notifyOnRejectedShares', title: 'Rejected shares' },
 ];
+
+export function getVisibleTelegramAlertOptions(
+  diagnosticsAvailable: boolean,
+): ReadonlyArray<{ key: AlertOptionKey; title: string }> {
+  return diagnosticsAvailable
+    ? ALERT_OPTIONS
+    : ALERT_OPTIONS.filter(({ key }) => key !== 'notifyOnPoolChange');
+}
 
 const TELEGRAM_EXPERIMENT_STORAGE_KEY = 'sv2-ui-experiment-telegram-enabled';
 
@@ -69,6 +78,7 @@ function runMutation(promise: Promise<unknown>): void {
 }
 
 export function ExperimentalTab() {
+  const { capabilities } = useSetupStatus();
   const {
     settings,
     isLoading,
@@ -293,7 +303,7 @@ export function ExperimentalTab() {
                 </Alert>
 
                 <div className="space-y-3">
-                  {ALERT_OPTIONS.map(({ key, title }) => (
+                  {getVisibleTelegramAlertOptions(capabilities.diagnostics).map(({ key, title }) => (
                     <SettingRow key={key} title={title}>
                       <Switch
                         id={`telegram-${key}`}

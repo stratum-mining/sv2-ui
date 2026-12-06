@@ -1,7 +1,17 @@
 import { useQuery } from '@tanstack/react-query';
+import type { ServerCapabilities } from '@sv2-ui/shared';
 import { authFetch, AuthError } from '@/lib/auth-fetch';
 
+export const NO_CAPABILITIES: ServerCapabilities = {
+  lifecycle: false,
+  logs: false,
+  setup: false,
+  settings: false,
+  diagnostics: false,
+};
+
 export interface SetupStatus {
+  capabilities?: ServerCapabilities;
   configured: boolean;
   running: boolean;
   /** JD mode: JDC is up while the Translator is down and being restarted. */
@@ -10,8 +20,10 @@ export interface SetupStatus {
   degradedForSecs?: number | null;
   /** The Translator has stayed down for a minute while JDC was connected upstream. */
   translatorFailing?: boolean;
-  /** JD pool mining: every pool failed and JDC is mining solo until restarted. */
-  soloFallback?: boolean;
+  /** JD pool mining: every pool failed and JDC is mining solo until restarted; null when unknown. */
+  soloFallback?: boolean | null;
+  /** Whether the Translator aggregates SV1 channels onto one upstream channel; null when unknown. */
+  translatorAggregatesChannels?: boolean | null;
   dockerError: string | null;
   autoStarting?: boolean;
   shouldBeRunning?: boolean;
@@ -81,20 +93,23 @@ export function deriveSetupStatus(
 
   // Consider loaded when: we have data, OR we have an error, OR query is not loading
   const isLoading = isLoadingData && !error && status === undefined;
+  const hasLastKnownStatus = status !== null && status !== undefined;
+  const capabilities = status?.capabilities ?? NO_CAPABILITIES;
 
   return {
     isLoading,
     isError: !!error,
     isUnauthenticated,
     isBackendError,
-    // If status is null or undefined, we're in standalone mode (no backend)
-    isOrchestrated: status !== null && status !== undefined,
+    hasLastKnownStatus,
+    capabilities,
     isConfigured: status?.configured ?? false,
     isRunning: status?.running ?? false,
     isDegraded: status?.degraded ?? false,
     degradedForSecs: status?.degradedForSecs ?? null,
     translatorFailing: status?.translatorFailing ?? false,
-    soloFallback: status?.soloFallback ?? false,
+    soloFallback: status?.soloFallback ?? null,
+    translatorAggregatesChannels: status?.translatorAggregatesChannels ?? null,
     dockerError: status?.dockerError ?? null,
     autoStarting: status?.autoStarting ?? false,
     shouldBeRunning: status?.shouldBeRunning ?? false,
@@ -107,19 +122,18 @@ export function deriveSetupStatus(
     activePoolAuthorityPublicKey: status?.activePoolAuthorityPublicKey ?? null,
     configurationIssues: status?.configurationIssues ?? [],
     containers: status?.containers ?? { translator: null, jdc: null },
-    // User needs setup if: orchestrated mode AND not yet configured
-    needsSetup: status !== null && status !== undefined && !status.configured,
+    needsSetup: capabilities.setup && !(status?.configured ?? false),
   };
 }
 
 /**
  * Hook to check setup status.
- * 
+ *
  * Returns:
- * - isOrchestrated: true if running with orchestration backend
+ * - capabilities: server-reported feature availability
  * - isConfigured: true if setup has been completed
- * - isRunning: true if containers are running
- * - isDegraded: true if JDC is running while the Translator restarts
+ * - isRunning: true if services are running
+ * - isDegraded: true if JDC is running while the Translator is down
  * - needsSetup: true if user should be redirected to /setup
  */
 export function useSetupStatus() {

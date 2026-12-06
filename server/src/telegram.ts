@@ -160,8 +160,8 @@ export type TelegramActivitySnapshot = {
   /** Decides how the worker line reads, matching the dashboard tile of that mode. */
   mode?: 'jd' | 'no-jd';
   poolName: string | null;
-  /** Every configured pool failed and JDC is mining solo. */
-  soloFallback?: boolean;
+  /** Every configured pool failed and JDC is mining solo; null when unknown. */
+  soloFallback?: boolean | null;
   /** `mode:pool` the best-difficulty record belongs to; null while the pool is unknown. */
   recordKey?: string | null;
   /** From `getTelegramStackId`: a different value between two checks means the stack restarted. */
@@ -865,11 +865,14 @@ function getBestDifficultyMessage(
   return lines.join('\n');
 }
 
-function getSettingsMessage(settings: SavedTelegramSettings): string {
+function getSettingsMessage(settings: SavedTelegramSettings, poolChangeAvailable = true): string {
+  const defaults = poolChangeAvailable
+    ? 'block found, new best difficulty, and pool failover'
+    : 'block found and new best difficulty';
   return [
     '⚙️ SV2 Telegram alerts',
     '',
-    'Tap a button to toggle an alert. Critical defaults are block found, new best difficulty, and pool failover.',
+    `Tap a button to toggle an alert. Critical defaults are ${defaults}.`,
     '',
     `Notifications: ${settings.enabled ? 'ON' : 'OFF'}`,
     `Summary: ${formatSummaryInterval(settings.summaryIntervalMinutes)}`,
@@ -883,7 +886,7 @@ function toggleButton(enabled: boolean, label: string, callbackData: string) {
   };
 }
 
-function getSettingsKeyboard(settings: SavedTelegramSettings) {
+function getSettingsKeyboard(settings: SavedTelegramSettings, poolChangeAvailable = true) {
   return {
     inline_keyboard: [
       [toggleButton(settings.enabled, 'Notifications', 'sv2:toggle:enabled')],
@@ -891,7 +894,9 @@ function getSettingsKeyboard(settings: SavedTelegramSettings) {
         toggleButton(settings.notifyOnBlockFound, 'Block found', 'sv2:toggle:block'),
         toggleButton(settings.notifyOnBestDifficulty, 'Best difficulty', 'sv2:toggle:best'),
       ],
-      [toggleButton(settings.notifyOnPoolChange, 'Pool failover', 'sv2:toggle:pool')],
+      ...(poolChangeAvailable
+        ? [[toggleButton(settings.notifyOnPoolChange, 'Pool failover', 'sv2:toggle:pool')]]
+        : []),
       [
         toggleButton(settings.notifyOnStatusChange, 'Mining status', 'sv2:toggle:status'),
         toggleButton(settings.notifyOnWorkerChange, 'Workers', 'sv2:toggle:workers'),
@@ -957,6 +962,8 @@ type TelegramServiceOptions = {
    * comparatively expensive Docker and monitoring API reads are throttled.
    */
   activityIntervalMs?: number;
+  /** Whether active-pool diagnostics are available so pool failover alerts can fire. */
+  poolChangeAvailable?: boolean;
   /** Clock, injectable for tests. */
   now?: () => number;
 };
@@ -1006,6 +1013,7 @@ export class TelegramService {
   private deliveryIssue: DeliveryIssue | null = null;
   private pollInProgress = false;
   private readonly activityIntervalMs: number;
+  private readonly poolChangeAvailable: boolean;
   private readonly now: () => number;
 
   constructor(
@@ -1014,6 +1022,7 @@ export class TelegramService {
     options: TelegramServiceOptions = {},
   ) {
     this.activityIntervalMs = options.activityIntervalMs ?? 0;
+    this.poolChangeAvailable = options.poolChangeAvailable ?? true;
     this.now = options.now ?? Date.now;
   }
 
@@ -1612,6 +1621,13 @@ export class TelegramService {
         next.notifyOnBestDifficulty = !next.notifyOnBestDifficulty;
         break;
       case 'pool':
+        if (!this.poolChangeAvailable) {
+          await this.callApi(settings.botToken, 'answerCallbackQuery', {
+            callback_query_id: callback.id,
+            text: 'This alert option is no longer available.',
+          });
+          return;
+        }
         next.notifyOnPoolChange = !next.notifyOnPoolChange;
         break;
       case 'status':
@@ -1645,8 +1661,8 @@ export class TelegramService {
       await this.callApi(settings.botToken, 'editMessageText', {
         chat_id: settings.chatId,
         message_id: callback.message.message_id,
-        text: getSettingsMessage(next),
-        reply_markup: getSettingsKeyboard(next),
+        text: getSettingsMessage(next, this.poolChangeAvailable),
+        reply_markup: getSettingsKeyboard(next, this.poolChangeAvailable),
       });
     }
   }
@@ -1654,8 +1670,8 @@ export class TelegramService {
   private async sendSettingsMessage(settings: SavedTelegramSettings): Promise<void> {
     await this.callApi(settings.botToken, 'sendMessage', {
       chat_id: settings.chatId,
-      text: getSettingsMessage(settings),
-      reply_markup: getSettingsKeyboard(settings),
+      text: getSettingsMessage(settings, this.poolChangeAvailable),
+      reply_markup: getSettingsKeyboard(settings, this.poolChangeAvailable),
     });
   }
 

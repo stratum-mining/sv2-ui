@@ -8,8 +8,14 @@ import type {
   ServerExtendedChannelInfo,
   ServerStandardChannelInfo,
   StandardChannelInfo,
+  Sv1ClientInfo,
 } from '../types/api';
-import { tileMetricEntries, type TileMetricEntry } from './dashboardTileMetrics';
+import {
+  canShowWorkerBestDiff,
+  sv1BestDiffByChannel,
+  tileMetricEntries,
+  type TileMetricEntry,
+} from './dashboardTileMetrics';
 
 // Fixtures follow the JDC `/clients` + `/clients/{id}/channels` and tProxy
 // `/server/channels` payloads, as the dashboard holds them after usePoolData.
@@ -228,4 +234,42 @@ test('tileMetricEntries: Translator-only mode has no entries until channels load
   const sources = { isJdMode: false, jdcClients: undefined, translatorServerChannels: undefined };
 
   assert.deepEqual(tileMetricEntries(sources, 'blocks_found'), []);
+});
+
+test('sv1BestDiffByChannel: hides per-worker best diff when channel aggregation is true or unknown', () => {
+  const sharedUpstream = serverChannels(
+    [serverExtendedChannel({ channel_id: 2, user_identity: 'acct.farm', best_diff: 98_770_000 })],
+    [],
+  );
+  const miners: Sv1ClientInfo[] = [1, 2, 3].map((id) => ({
+    client_id: id,
+    channel_id: id,
+    connection_ip: `192.168.1.${10 + id}`,
+    sv1_username: `acct.miner-${id}`,
+    sv1_worker_name: `miner-${id}`,
+    target_hex: '00000000ffff0000000000000000000000000000000000000000000000000000',
+    hashrate: 100e12,
+    stable_hashrate: true,
+    extranonce1_hex: `0000000${id}`,
+    extranonce2_len: 4,
+  }));
+
+  assert.equal(canShowWorkerBestDiff(null), false);
+  assert.equal(canShowWorkerBestDiff(true), false);
+  assert.equal(canShowWorkerBestDiff(false), true);
+
+  for (const state of [null, true] as const) {
+    const byChannel = sv1BestDiffByChannel(sharedUpstream, state);
+    assert.deepEqual(
+      miners.map((miner) => (
+        miner.channel_id === null || miner.channel_id === undefined
+          ? null
+          : (byChannel.get(miner.channel_id) ?? null)
+      )),
+      [null, null, null],
+    );
+  }
+
+  const unaggregated = sv1BestDiffByChannel(sharedUpstream, false);
+  assert.equal(unaggregated.get(2), 98_770_000);
 });

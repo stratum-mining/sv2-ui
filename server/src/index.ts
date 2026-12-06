@@ -28,7 +28,7 @@ import {
   minerTelemetryCidrForAddress,
   getSv2AppsVersions,
 } from '@sv2-ui/shared';
-import type { OperatingSystem, VersionInfo } from '@sv2-ui/shared';
+import type { OperatingSystem, ServerCapabilities, VersionInfo } from '@sv2-ui/shared';
 import {
   loadSavedState,
   saveSavedState,
@@ -134,17 +134,42 @@ const TELEGRAM_SHUTDOWN_NOTICE_TIMEOUT_MS = 3_000;
 
 type StackBusyReason = 'auto-start' | 'manual' | 'translator-restart';
 
+const capabilities: ServerCapabilities = {
+  lifecycle: true,
+  logs: true,
+  setup: true,
+  settings: true,
+  diagnostics: true,
+};
+
 let stackBusyReason: StackBusyReason | null = null;
 const activePoolTracker = new ActivePoolTracker(readContainerLogs);
 const translatorRecovery = new TranslatorRecovery();
 let translatorRecoveryCheckRunning = false;
 const telegramService = new TelegramService(TELEGRAM_SETTINGS_FILE, fetch, {
   activityIntervalMs: TELEGRAM_ACTIVITY_INTERVAL_MS,
+  poolChangeAvailable: capabilities.diagnostics,
 });
 let telegramMonitorTimer: ReturnType<typeof setInterval> | null = null;
 
 function isJsonObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/** Returns 404 when none of the capabilities a route needs are enabled. */
+function requireCapability(
+  ...keys: ReadonlyArray<keyof ServerCapabilities>
+): express.RequestHandler {
+  return (_req, res, next) => {
+    if (!keys.some((key) => capabilities[key])) {
+      res.status(404).json({
+        success: false,
+        error: 'This endpoint is not available.',
+      });
+      return;
+    }
+    next();
+  };
 }
 
 app.use(express.json());
@@ -321,7 +346,9 @@ app.get('/api/auth/state', async (req, res) => {
       // false instead of failing the request.
       needsSetup: credential
         ? undefined
-        : await loadState().then((state) => !state.configured, () => false),
+        : !capabilities.setup
+          ? false
+          : await loadState().then((state) => !state.configured, () => false),
     });
   } catch (error) {
     if (error instanceof CredentialError) {
@@ -584,14 +611,20 @@ async function getCurrentStatus(): Promise<StatusResponse> {
     : null;
   const soloFallback = upstreamUp && state.mode === 'jd' && pools.length > 0 &&
     activePool === null && activePoolTracker.isSoloFallback('jdc', pools);
+  const normalized = state.configured && state.data ? normalizeSetupData(state.data) : null;
+  const translatorAggregatesChannels = normalized?.translator
+    ? normalized.translator.aggregate_channels
+    : null;
 
   return {
+    capabilities,
     configured: state.configured,
     running,
     degraded,
     degradedForSecs: degraded ? (recovery.downForSecs ?? 0) : null,
     translatorFailing: degraded && recovery.failing,
     soloFallback,
+    translatorAggregatesChannels,
     dockerError,
     autoStarting: stackBusyReason === 'auto-start',
     shouldBeRunning: state.shouldBeRunning,
@@ -630,6 +663,7 @@ app.get('/api/status', async (_req, res) => {
     if (error instanceof SavedStateError) {
       console.error('Saved setup error:', error.message);
       const response: StatusResponse = {
+        capabilities,
         // Treat unreadable saved data as configured to prevent the UI from
         // redirecting to a blank setup that could overwrite it.
         configured: true,
@@ -637,7 +671,8 @@ app.get('/api/status', async (_req, res) => {
         degraded: false,
         degradedForSecs: null,
         translatorFailing: false,
-        soloFallback: false,
+        soloFallback: null,
+        translatorAggregatesChannels: null,
         dockerError: null,
         autoStarting: false,
         shouldBeRunning: false,
@@ -665,7 +700,7 @@ app.get('/api/status', async (_req, res) => {
 /**
  * GET /api/config - Get current configuration
  */
-app.get('/api/config', async (_req, res) => {
+app.get('/api/config', requireCapability('settings'), async (_req, res) => {
   try {
     const state = await loadState();
     res.json({
@@ -687,7 +722,7 @@ app.get('/api/config', async (_req, res) => {
 /**
  * GET /api/env - Host environment variables relevant to the UI
  */
-app.get('/api/env', (_req, res) => {
+app.get('/api/env', requireCapability('setup', 'settings'), (_req, res) => {
   res.json({
     HOST_OS: process.env.HOST_OS || null,
     STRATUM_HOST: process.env.STRATUM_HOST || null,
@@ -797,7 +832,7 @@ app.delete('/api/telegram', async (_req, res) => {
 /**
  * GET /api/miner-telemetry/suggestion - LAN subnet to prefill for miner telemetry
  */
-app.get('/api/miner-telemetry/suggestion', async (_req, res) => {
+app.get('/api/miner-telemetry/suggestion', requireCapability('setup', 'settings'), async (_req, res) => {
   const address = await detectHostLanAddress();
   res.json({ cidr: minerTelemetryCidrForAddress(address) || null });
 });
@@ -805,7 +840,7 @@ app.get('/api/miner-telemetry/suggestion', async (_req, res) => {
 /**
  * POST /api/validate/bitcoin-socket - Check if a Bitcoin Core IPC socket is listening
  */
-app.post('/api/validate/bitcoin-socket', async (req, res) => {
+app.post('/api/validate/bitcoin-socket', requireCapability('setup', 'settings'), async (req, res) => {
   const { socket_path } = req.body;
   if (!socket_path || typeof socket_path !== 'string') {
     return res.status(400).json({ valid: false, error: 'socket_path is required' });
@@ -819,7 +854,7 @@ app.post('/api/validate/bitcoin-socket', async (req, res) => {
 /**
  * POST /api/validate/bitcoin-rpc - Auto-discover Bitcoin Core RPC nodes
  */
-app.get('/api/validate/bitcoin-rpc', async (_req, res) => {
+app.get('/api/validate/bitcoin-rpc', requireCapability('setup', 'settings'), async (_req, res) => {
   const results = await autoDiscoverBitcoinRpc();
   return res.json(results);
 });
@@ -829,7 +864,7 @@ app.get('/api/validate/bitcoin-rpc', async (_req, res) => {
  * through the same check every start runs, so the two can't disagree. Discovery
  * above only looks in the default data directories, which isn't enough here.
  */
-app.post('/api/validate/bitcoin-version', async (req, res) => {
+app.post('/api/validate/bitcoin-version', requireCapability('setup', 'settings'), async (req, res) => {
   const { os, network, customDataDir, socket_path } = isJsonObject(req.body) ? req.body : {} as Record<string, unknown>;
 
   if (
@@ -914,7 +949,7 @@ async function applyNodeBitcoinCoreVersion(
 /**
  * PUT /api/config - Update configuration and restart with new values
  */
-app.put('/api/config', async (req, res) => {
+app.put('/api/config', requireCapability('settings'), async (req, res) => {
   if (!beginStackOperation('manual')) {
     return res.status(409).json(stackBusyResponse());
   }
@@ -990,7 +1025,7 @@ app.put('/api/config', async (req, res) => {
 /**
  * GET /api/logs/diagnostics - Get collated log diagnostics for the deployed stack
  */
-app.get('/api/logs/diagnostics', async (_req, res) => {
+app.get('/api/logs/diagnostics', requireCapability('diagnostics'), async (_req, res) => {
   try {
     const state = await loadState();
     const response = await getLogDiagnostics(state.mode, state.configured);
@@ -1006,7 +1041,7 @@ app.get('/api/logs/diagnostics', async (_req, res) => {
  * Query params:
  *   ?tail=N  max lines per container (default 200, capped at 500)
  */
-app.get('/api/logs/raw', async (req, res) => {
+app.get('/api/logs/raw', requireCapability('logs'), async (req, res) => {
   try {
     const state = await loadState();
     const tailParam = parseInt(req.query.tail as string, 10);
@@ -1043,7 +1078,7 @@ app.get('/api/logs/raw', async (req, res) => {
  * line per container is held back while merging. Every line carries its own
  * `[container]` tag, so the file needs no per-container section headers.
  */
-app.get('/api/logs/download', async (_req, res) => {
+app.get('/api/logs/download', requireCapability('logs'), async (_req, res) => {
   try {
     const state = await loadState();
     const containers = getLogStreams(state.mode).flatMap((stream) => stream.containers);
@@ -1108,7 +1143,7 @@ app.get('/api/logs/download', async (_req, res) => {
 /**
  * POST /api/setup - Configure and start the stack
  */
-app.post('/api/setup', async (req, res) => {
+app.post('/api/setup', requireCapability('setup', 'settings'), async (req, res) => {
   if (!beginStackOperation('manual')) {
     return res.status(409).json(stackBusyResponse());
   }
@@ -1171,7 +1206,7 @@ app.post('/api/setup', async (req, res) => {
 /**
  * POST /api/stop - Stop the stack
  */
-app.post('/api/stop', async (_req, res) => {
+app.post('/api/stop', requireCapability('lifecycle'), async (_req, res) => {
   if (!beginStackOperation('manual')) {
     return res.status(409).json(stackBusyResponse());
   }
@@ -1198,7 +1233,7 @@ app.post('/api/stop', async (_req, res) => {
 /**
  * POST /api/restart - Restart the stack
  */
-app.post('/api/restart', async (_req, res) => {
+app.post('/api/restart', requireCapability('lifecycle'), async (_req, res) => {
   if (!beginStackOperation('manual')) {
     return res.status(409).json(stackBusyResponse());
   }
@@ -1253,7 +1288,7 @@ app.post('/api/restart', async (_req, res) => {
 /**
  * POST /api/reset - Reset configuration (stop containers and delete config)
  */
-app.post('/api/reset', async (_req, res) => {
+app.post('/api/reset', requireCapability('setup'), async (_req, res) => {
   if (!beginStackOperation('manual')) {
     return res.status(409).json(stackBusyResponse());
   }
@@ -1519,7 +1554,8 @@ async function getTelegramActivitySnapshot(): Promise<TelegramActivitySnapshot> 
         'translator:server',
         kind,
         channel,
-        singleMinerChannelIds.has(channel.channel_id),
+        status.translatorAggregatesChannels === false &&
+          singleMinerChannelIds.has(channel.channel_id),
       ) ?? []
     ));
   }
@@ -1608,8 +1644,13 @@ async function getTelegramActivitySnapshot(): Promise<TelegramActivitySnapshot> 
     mode: status.mode,
     poolName: status.poolName,
     soloFallback: status.soloFallback,
-    // Same key as the dashboard's Best Difficulty tile (mode + active pool).
-    recordKey: status.poolName ? `${status.mode}:${status.poolName}` : null,
+    // Same key as the dashboard's Best Difficulty tile (mode + active pool,
+    // or mode alone when active-pool diagnostics are unavailable).
+    recordKey: status.poolName
+      ? `${status.mode}:${status.poolName}`
+      : !status.capabilities.diagnostics
+        ? status.mode
+        : null,
     stackId: getTelegramStackId(isJdMode, status.containers),
     activePoolIndex: status.activePoolIndex,
     hashrate: getTelegramHashrate(

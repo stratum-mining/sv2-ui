@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { Switch, Route, useLocation } from 'wouter';
+import { Redirect, Switch, Route, useLocation } from 'wouter';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { queryClient } from '@/lib/queryClient';
 import { UnifiedDashboard } from '@/pages/UnifiedDashboard';
@@ -15,14 +15,13 @@ export type { Principal } from '@/lib/routeAuth';
 
 function Router() {
   const [location, navigate] = useLocation();
-  const { isLoading, isOrchestrated, needsSetup } = useSetupStatus();
+  const { isLoading, capabilities, needsSetup } = useSetupStatus();
 
-  // Redirect to setup if needed (only when orchestration backend is present)
   useEffect(() => {
-    if (!isLoading && isOrchestrated && needsSetup && location !== '/setup') {
+    if (!isLoading && needsSetup && location !== '/setup') {
       navigate('/setup');
     }
-  }, [isLoading, isOrchestrated, needsSetup, location, navigate]);
+  }, [isLoading, needsSetup, location, navigate]);
 
   if (isLoading) {
     return <BrandSplash message="Checking configuration..." />;
@@ -34,7 +33,7 @@ function Router() {
         <UnifiedDashboard />
       </Route>
       <Route path="/setup">
-        <Setup />
+        {capabilities.setup ? <Setup /> : <Redirect to="/" />}
       </Route>
       <Route path="/settings">
         <Settings />

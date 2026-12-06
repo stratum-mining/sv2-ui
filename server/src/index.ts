@@ -22,13 +22,18 @@ import {
 import { DockerConnectionError, isMissingContainerError } from './docker-errors.js';
 import {
   DEFAULT_BITCOIN_PATHS,
-  TRANSLATOR_MONITORING_PORT,
-  JDC_MONITORING_PORT,
   isValidBitcoinNetwork,
   minerTelemetryCidrForAddress,
   getSv2AppsVersions,
 } from '@sv2-ui/shared';
 import type { OperatingSystem, ServerCapabilities, VersionInfo } from '@sv2-ui/shared';
+import {
+  buildMonitoringProxyUrl,
+  resolveStackConfig,
+  StackConfigError,
+  type StackConfig,
+} from './stack-config.js';
+import { ExternalStackStatusTracker } from './external-stack.js';
 import {
   loadSavedState,
   saveSavedState,
@@ -43,6 +48,7 @@ import {
   isDockerAvailable,
   ensureDockerAvailable,
   getDockerConnectionInfo,
+  setDockerEnabled,
   expandHomePath,
   readContainerLogs,
   streamContainerLogText,
@@ -134,16 +140,24 @@ const TELEGRAM_SHUTDOWN_NOTICE_TIMEOUT_MS = 3_000;
 
 type StackBusyReason = 'auto-start' | 'manual' | 'translator-restart';
 
-const capabilities: ServerCapabilities = {
-  lifecycle: true,
-  logs: true,
-  setup: true,
-  settings: true,
-  diagnostics: true,
-};
+let stackConfig: StackConfig;
+try {
+  stackConfig = resolveStackConfig(process.env);
+} catch (error) {
+  if (error instanceof StackConfigError) {
+    console.error(`Configuration error: ${error.message}`);
+    process.exit(1);
+  }
+  throw error;
+}
+if (!stackConfig.docker) {
+  setDockerEnabled(false);
+}
+const capabilities = stackConfig.capabilities;
 
 let stackBusyReason: StackBusyReason | null = null;
 const activePoolTracker = new ActivePoolTracker(readContainerLogs);
+const externalStackTracker = new ExternalStackStatusTracker();
 const translatorRecovery = new TranslatorRecovery();
 let translatorRecoveryCheckRunning = false;
 const telegramService = new TelegramService(TELEGRAM_SETTINGS_FILE, fetch, {
@@ -569,6 +583,10 @@ app.post('/api/auth/change-password', async (req, res) => {
 });
 
 async function getCurrentStatus(): Promise<StatusResponse> {
+  if (!stackConfig.docker) {
+    return externalStackTracker.getStatus(stackConfig);
+  }
+
   const state = await loadState();
   let containers: StatusResponse['containers'] = { translator: null, jdc: null };
   let dockerError: string | null = null;
@@ -646,10 +664,9 @@ async function getCurrentStatus(): Promise<StatusResponse> {
  * GET /api/health - Health check
  */
 app.get('/api/health', async (_req, res) => {
-  const dockerOk = await isDockerAvailable();
   res.json({
     status: 'ok',
-    docker: dockerOk,
+    docker: stackConfig.docker ? await isDockerAvailable() : null,
   });
 });
 
@@ -743,7 +760,8 @@ const BUILD_INFO = readBuildInfo(process.env, __dirname);
 app.get('/api/version', (_req, res) => {
   const info: VersionInfo = {
     ...BUILD_INFO,
-    sv2AppsVersions: getSv2AppsVersions(),
+    // Without Docker orchestration sv2-ui neither selects nor runs sv2-apps images.
+    sv2AppsVersions: stackConfig.docker ? getSv2AppsVersions() : [],
   };
   res.json(info);
 });
@@ -1319,20 +1337,6 @@ app.post('/api/reset', requireCapability('setup'), async (_req, res) => {
   }
 });
 
-/**
- * Get the URL for connecting to a container's API.
- * Uses container name on sv2-network (Docker) or localhost (development).
- */
-function getContainerUrl(containerName: string, port: number): string {
-  // In Docker, containers are on sv2-network and can be reached by name
-  // In development, containers expose ports on localhost
-  // Try container name first (works when sv2-ui is on sv2-network)
-  // The container name is the hostname on the Docker network
-  return process.env.NODE_ENV === 'production'
-    ? `http://${containerName}:${port}`
-    : `http://localhost:${port}`;
-}
-
 type MonitoringGlobal = {
   sv1_clients?: { total_clients: number; total_hashrate: number } | null;
   sv2_clients?: {
@@ -1511,8 +1515,8 @@ async function getTelegramActivitySnapshot(): Promise<TelegramActivitySnapshot> 
   }
 
   const isJdMode = status.mode === 'jd';
-  const translatorUrl = `${getContainerUrl('sv2-translator', TRANSLATOR_MONITORING_PORT)}/api/v1`;
-  const jdcUrl = `${getContainerUrl('sv2-jdc', JDC_MONITORING_PORT)}/api/v1`;
+  const translatorUrl = `${stackConfig.translatorMonitoringUrl}/api/v1`;
+  const jdcUrl = stackConfig.jdcMonitoringUrl ? `${stackConfig.jdcMonitoringUrl}/api/v1` : null;
   const context: MonitoringReadContext = {
     signal: AbortSignal.timeout(TELEGRAM_SNAPSHOT_TIMEOUT_MS),
     budget: { remainingItems: TELEGRAM_SNAPSHOT_MAX_ITEMS },
@@ -1531,13 +1535,13 @@ async function getTelegramActivitySnapshot(): Promise<TelegramActivitySnapshot> 
     fetchMonitoringJson<MonitoringGlobal>(`${translatorUrl}/global`, context),
     fetchAllMonitoringChannels<MonitoringServerChannel>(`${translatorUrl}/server/channels`, context),
     fetchAllMonitoringItems<MonitoringSv1Client>(`${translatorUrl}/sv1/clients`, context),
-    isJdMode
+    isJdMode && jdcUrl
       ? fetchMonitoringJson<MonitoringGlobal>(`${jdcUrl}/global`, context)
       : Promise.resolve(null),
-    isJdMode
+    isJdMode && jdcUrl
       ? fetchAllMonitoringChannels<MonitoringServerChannel>(`${jdcUrl}/server/channels`, context)
       : Promise.resolve(null),
-    isJdMode
+    isJdMode && jdcUrl
       ? fetchAllMonitoringItems<MonitoringClient>(`${jdcUrl}/clients`, context)
       : Promise.resolve(null),
   ]);
@@ -1581,7 +1585,7 @@ async function getTelegramActivitySnapshot(): Promise<TelegramActivitySnapshot> 
     ? jdcClients.filter((client) => client.client_kind !== 'translator_proxy')
     : null;
 
-  if (minerClients && !overClientLimit) {
+  if (minerClients && !overClientLimit && jdcUrl) {
     const downstreamResponses = await mapWithConcurrency(
       minerClients,
       TELEGRAM_MONITORING_CONCURRENCY,
@@ -1672,12 +1676,18 @@ async function getTelegramActivitySnapshot(): Promise<TelegramActivitySnapshot> 
 }
 
 /**
- * Proxy requests to Translator monitoring API
+ * Proxy read-only requests to Translator monitoring API
  * This avoids CORS issues when the frontend is served from a different port
- * /translator-api/v1/global -> http://sv2-translator:9092/api/v1/global
+ * /translator-api/v1/global -> <translatorMonitoringUrl>/api/v1/global
  */
 app.use('/translator-api', async (req, res) => {
-  const targetUrl = `${getContainerUrl('sv2-translator', TRANSLATOR_MONITORING_PORT)}/api${req.url}`;
+  if (req.method !== 'GET' && req.method !== 'HEAD') {
+    return res.status(405).json({ error: 'Method not allowed' });
+  }
+  const targetUrl = buildMonitoringProxyUrl(stackConfig.translatorMonitoringUrl, req.url);
+  if (!targetUrl) {
+    return res.status(400).json({ error: 'Invalid monitoring API path' });
+  }
   try {
     const response = await fetch(targetUrl, {
       method: req.method,
@@ -1692,11 +1702,20 @@ app.use('/translator-api', async (req, res) => {
 });
 
 /**
- * Proxy requests to JDC monitoring API
- * /jdc-api/v1/global -> http://sv2-jdc:9091/api/v1/global
+ * Proxy read-only requests to JDC monitoring API
+ * /jdc-api/v1/global -> <jdcMonitoringUrl>/api/v1/global
  */
 app.use('/jdc-api', async (req, res) => {
-  const targetUrl = `${getContainerUrl('sv2-jdc', JDC_MONITORING_PORT)}/api${req.url}`;
+  if (req.method !== 'GET' && req.method !== 'HEAD') {
+    return res.status(405).json({ error: 'Method not allowed' });
+  }
+  if (!stackConfig.jdcMonitoringUrl) {
+    return res.status(404).json({ error: 'JDC monitoring is not configured' });
+  }
+  const targetUrl = buildMonitoringProxyUrl(stackConfig.jdcMonitoringUrl, req.url);
+  if (!targetUrl) {
+    return res.status(400).json({ error: 'Invalid monitoring API path' });
+  }
   try {
     const response = await fetch(targetUrl, {
       method: req.method,
@@ -1811,12 +1830,22 @@ async function pollTelegramNotifications(): Promise<void> {
   }
 }
 
-app.listen(PORT, () => {
-  const dockerConnection = getDockerConnectionInfo();
+const httpServer = app.listen(PORT, () => {
+  const addr = httpServer.address();
+  const listenPort = typeof addr === 'object' && addr ? addr.port : PORT;
 
-  console.log(`sv2-ui server running on http://localhost:${PORT}`);
+  console.log(`sv2-ui server running on http://localhost:${listenPort}`);
   console.log(`Config directory: ${CONFIG_DIR}`);
-  console.log(`Docker: ${dockerConnection.endpoint} (${dockerConnection.source})`);
+  if (stackConfig.docker) {
+    const dockerConnection = getDockerConnectionInfo();
+    console.log(`Docker: ${dockerConnection.endpoint} (${dockerConnection.source})`);
+  } else {
+    console.log(`Stack mode: external (${stackConfig.externalSetupMode})`);
+    console.log(`Translator monitoring: ${stackConfig.translatorMonitoringUrl}`);
+    if (stackConfig.jdcMonitoringUrl) {
+      console.log(`JDC monitoring: ${stackConfig.jdcMonitoringUrl}`);
+    }
+  }
 
   if (process.env.NODE_ENV === 'production') {
     console.log('');
@@ -1824,7 +1853,7 @@ app.listen(PORT, () => {
     console.log('│                                                     │');
     console.log('│   ⛏️  SV2 UI is ready!                               │');
     console.log('│                                                     │');
-    console.log(`│   Open in browser: http://localhost:${PORT}             │`);
+    console.log(`│   Open in browser: http://localhost:${listenPort}             │`);
     console.log('│                                                     │');
     console.log('└─────────────────────────────────────────────────────┘');
     console.log('');
@@ -1838,14 +1867,16 @@ app.listen(PORT, () => {
     console.warn('Could not restrict config directory permissions:', error);
   });
 
-  // Keep configured mining services running across app/system restarts.
-  void autoStart.reconcile();
-  setInterval(() => {
+  if (capabilities.lifecycle) {
+    // Keep configured mining services running across app/system restarts.
     void autoStart.reconcile();
-  }, AUTO_START_RETRY_INTERVAL_MS);
-  setInterval(() => {
-    void recoverTranslator();
-  }, TRANSLATOR_RECOVERY_INTERVAL_MS);
+    setInterval(() => {
+      void autoStart.reconcile();
+    }, AUTO_START_RETRY_INTERVAL_MS);
+    setInterval(() => {
+      void recoverTranslator();
+    }, TRANSLATOR_RECOVERY_INTERVAL_MS);
+  }
 
   // Telegram notifications run in the local backend, so they keep working
   // while the browser UI is closed.
@@ -1855,7 +1886,7 @@ app.listen(PORT, () => {
   }, TELEGRAM_POLL_INTERVAL_MS);
 });
 
-// Graceful shutdown: stop mining containers when sv2-ui exits
+// Graceful shutdown: stop managed mining containers when sv2-ui exits
 let isShuttingDown = false;
 
 async function shutdown(signal: string) {
@@ -1865,6 +1896,11 @@ async function shutdown(signal: string) {
   if (telegramMonitorTimer) {
     clearInterval(telegramMonitorTimer);
     telegramMonitorTimer = null;
+  }
+
+  if (!capabilities.lifecycle) {
+    console.log(`\n${signal} received. Exiting (external mining stack untouched).`);
+    process.exit(0);
   }
 
   // Mining stops below. Tell Telegram first, but don't hold up the shutdown.

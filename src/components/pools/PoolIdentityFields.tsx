@@ -15,6 +15,7 @@ import {
   normalizePoolUserIdentity,
   parseSriIdentity,
 } from '@/lib/miningIdentity';
+import { getKnownPoolForConfig } from '@/lib/pools';
 import {
   getBitcoinAddressError,
   getBitcoinAddressPlaceholder,
@@ -58,7 +59,11 @@ export function PoolIdentityFields({
   }
 
   const label = miningMode === 'solo' ? 'Payout address' : 'Pool username';
-  const placeholder = miningMode === 'solo' ? getBitcoinAddressPlaceholder(network) : 'username.worker1';
+  // DMND has no usernames: an account is identified by its PPLNS password.
+  const isDmndPool = miningMode !== 'solo' && getKnownPoolForConfig(pool)?.id === 'dmnd';
+  const placeholder = miningMode === 'solo'
+    ? getBitcoinAddressPlaceholder(network)
+    : isDmndPool ? 'PPLNS password' : 'username.worker1';
   const error = getPoolIdentityError(pool, miningMode, network);
   const showBraiinsUsernameWarning = miningMode !== 'solo' && shouldAggregateTranslatorChannels(pool);
 
@@ -74,6 +79,11 @@ export function PoolIdentityFields({
             Use the exact username from your Braiins Pool account. If this value does not match an existing
             Braiins account, the pool connection will not be established properly.
           </p>
+        </Alert>
+      )}
+      {isDmndPool && (
+        <Alert variant="info" className="mb-3">
+          <p>Use the PPLNS password from your DMND account as the pool username.</p>
         </Alert>
       )}
       <input

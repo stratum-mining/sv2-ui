@@ -38,6 +38,16 @@ export const POOL_MINING_NO_JD: KnownPool[] = [
     logoUrl: '/braiins.svg',
     logoOnDark: true,
   },
+  {
+    id: 'dmnd',
+    name: 'DMND',
+    address: 'mining.dmnd.work',
+    port: 20000,
+    authority_public_key: '9c44K6QVizyPWb9xfeqhckFRosxWwB3EfytGa4CfTdD526qb2QV',
+    description: 'Production SV2 pool by DMND',
+    logoUrl: '/dmnd-logo.svg',
+    logoScale: 1.3,
+  },
 ];
 
 export const POOL_MINING_JD: KnownPool[] = [

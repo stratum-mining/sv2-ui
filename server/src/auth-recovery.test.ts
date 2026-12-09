@@ -117,6 +117,44 @@ test('recover is rate limited after repeated failures', async () => {
   }
 });
 
+test('wrong attempts sent at once cannot exceed the attempt limit', async () => {
+  const { base, configDir, stop } = await startServer();
+  try {
+    const setup = await fetch(`${base}/api/auth/setup-password`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ password: 'sup3rsecret' }),
+    });
+    assert.equal(setup.status, 200);
+
+    const guesses: Array<[string, Record<string, string>]> = [
+      ['/api/auth/login', { password: 'wrong-guess' }],
+      ['/api/auth/recover', { recoveryKey: 'wrong-guess', newPassword: 'n3wpassword!' }],
+    ];
+    // One loopback address for every request: `localhost` can resolve to
+    // either, and the exact counts below assume a single client.
+    const client = `http://127.0.0.1:${new URL(base).port}`;
+    for (const [route, body] of guesses) {
+      const statuses = await Promise.all(
+        Array.from({ length: 12 }, async () => {
+          const res = await fetch(`${client}${route}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(body),
+          });
+          return res.status;
+        }),
+      );
+      // 401 means the guess was verified, 429 that it was refused unverified.
+      assert.equal(statuses.filter((status) => status === 401).length, 5, `${route}: ${statuses.join(' ')}`);
+      assert.equal(statuses.filter((status) => status === 429).length, 7, `${route}: ${statuses.join(' ')}`);
+    }
+  } finally {
+    stop();
+    await rm(configDir, { recursive: true, force: true });
+  }
+});
+
 test('recover rejects a missing newPassword', async () => {
   const { base, configDir, stop } = await startServer();
   try {

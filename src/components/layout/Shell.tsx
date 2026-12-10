@@ -138,56 +138,6 @@ export function Shell({
     return () => document.removeEventListener('mousedown', onClick);
   }, [menuOpen]);
 
-  const Logo = () => (
-    <Link href="/" className="shrink-0 flex items-center">
-      {config.customLogoDataUrl.startsWith('data:image/') ? (
-        <img
-          src={config.customLogoDataUrl}
-          alt="Logo"
-          className="h-5 w-auto max-w-[120px] object-contain"
-        />
-      ) : (
-        <img
-          src="/sv2-logo-240x40.png"
-          srcSet="/sv2-logo-240x40.png 1x, /sv2-logo-480x80.png 2x"
-          alt="Stratum V2"
-          width="120"
-          height="20"
-          className="h-5 w-auto"
-          style={isDark ? undefined : { filter: 'brightness(0.25)' }}
-        />
-      )}
-    </Link>
-  );
-
-  const ThemeBtn = ({ size = 7 }: { size?: number }) => (
-    <button
-      onClick={toggle}
-      aria-label="Toggle theme"
-      className={cn(
-        'relative flex items-center justify-center rounded-full text-muted-foreground hover:text-foreground hover:bg-foreground/8 transition-all duration-150',
-        `w-${size} h-${size}`
-      )}
-    >
-      <Sun className="absolute h-[14px] w-[14px] transition-all duration-300 rotate-0 scale-100 dark:-rotate-90 dark:scale-0" />
-      <Moon className="absolute h-[14px] w-[14px] transition-all duration-300 rotate-90 scale-0 dark:rotate-0 dark:scale-100" />
-    </button>
-  );
-
-  const LogoutBtn = ({ size = 7 }: { size?: number }) => (
-    <button
-      onClick={handleLogout}
-      aria-label="Log out"
-      title="Log out"
-      className={cn(
-        'relative flex items-center justify-center rounded-full text-muted-foreground hover:text-foreground hover:bg-foreground/8 transition-all duration-150',
-        `w-${size} h-${size}`
-      )}
-    >
-      <LogOut className="h-[14px] w-[14px]" />
-    </button>
-  );
-
   return (
     <div className="flex flex-col h-screen w-full bg-background text-foreground font-sans transition-colors duration-300">
 
@@ -199,7 +149,25 @@ export function Shell({
         {/* Bar */}
         <div className="mx-auto max-w-7xl h-14 px-4 sm:px-6 flex items-center gap-5">
 
-          <Logo />
+          <Link href="/" className="shrink-0 flex items-center">
+            {config.customLogoDataUrl.startsWith('data:image/') ? (
+              <img
+                src={config.customLogoDataUrl}
+                alt="Logo"
+                className="h-5 w-auto max-w-[120px] object-contain"
+              />
+            ) : (
+              <img
+                src="/sv2-logo-240x40.png"
+                srcSet="/sv2-logo-240x40.png 1x, /sv2-logo-480x80.png 2x"
+                alt="Stratum V2"
+                width="120"
+                height="20"
+                className="h-5 w-auto"
+                style={isDark ? undefined : { filter: 'brightness(0.25)' }}
+              />
+            )}
+          </Link>
 
           {/* Desktop: nav */}
           <nav className="hidden sm:flex items-stretch h-14 gap-0 ml-2">
@@ -284,8 +252,22 @@ export function Shell({
                   <HelpCircle className="h-[14px] w-[14px]" />
                 </button>
               </Link>
-              <LogoutBtn />
-              <ThemeBtn />
+              <button
+                onClick={handleLogout}
+                aria-label="Log out"
+                title="Log out"
+                className="relative flex items-center justify-center rounded-full text-muted-foreground hover:text-foreground hover:bg-foreground/8 transition-all duration-150 w-7 h-7"
+              >
+                <LogOut className="h-[14px] w-[14px]" />
+              </button>
+              <button
+                onClick={toggle}
+                aria-label="Toggle theme"
+                className="relative flex items-center justify-center rounded-full text-muted-foreground hover:text-foreground hover:bg-foreground/8 transition-all duration-150 w-7 h-7"
+              >
+                <Sun className="absolute h-[14px] w-[14px] transition-all duration-300 rotate-0 scale-100 dark:-rotate-90 dark:scale-0" />
+                <Moon className="absolute h-[14px] w-[14px] transition-all duration-300 rotate-90 scale-0 dark:rotate-0 dark:scale-100" />
+              </button>
             </span>
 
             {/* Hamburger — mobile only */}

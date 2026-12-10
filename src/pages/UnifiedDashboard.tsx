@@ -30,13 +30,12 @@ import {
   usePersistentBlocksFound,
   usePersistentShareStats,
 } from '@/hooks/usePersistentDashboardMetrics';
-import { shouldAggregateTranslatorChannels } from '@/components/setup/poolRules';
 import { getCurrentConfig, useControlApi } from '@/hooks/useControlApi';
 import { useSetupStatus } from '@/hooks/useSetupStatus';
 import { useConnectionStatus } from '@/hooks/useConnectionStatus';
 import { useLogDiagnostics } from '@/hooks/useLogDiagnostics';
 import { clearDashboardClientState } from '@/lib/dashboardState';
-import { tileMetricEntries } from '@/lib/dashboardTileMetrics';
+import { canShowWorkerBestDiff, sv1BestDiffByChannel, tileMetricEntries } from '@/lib/dashboardTileMetrics';
 import { getKnownPoolForConfig, getMovedPresetPools, hasSameEndpoint, withCurrentPresetEndpoints } from '@/lib/pools';
 import { resolveMinerHashrate } from '@/lib/minerTelemetry';
 import { formatHashrate, formatDifficulty, formatNumber } from '@/lib/utils';
@@ -115,12 +114,14 @@ export function UnifiedDashboard() {
 
   // Get configured template mode from setup status
   const {
-    isOrchestrated,
+    hasLastKnownStatus,
+    capabilities,
     isConfigured,
     isRunning,
     isDegraded,
     degradedForSecs,
     soloFallback,
+    translatorAggregatesChannels,
     autoStarting,
     dockerError,
     miningMode,
@@ -146,13 +147,7 @@ export function UnifiedDashboard() {
   } = usePoolData(templateMode);
   const { data: translatorServerChannels } = useTranslatorServerChannels(isJdMode);
   const sv1ServerChannels = isJdMode ? translatorServerChannels : serverChannels;
-  const isAggregatedTproxy = !isJdMode && shouldAggregateTranslatorChannels({
-    name: '',
-    address: activePoolAddress ?? '',
-    port: activePoolPort ?? 0,
-    authority_public_key: activePoolAuthorityPublicKey ?? '',
-    user_identity: '',
-  });
+  const showWorkerBestDiff = canShowWorkerBestDiff(translatorAggregatesChannels);
 
   // SV1 clients (always from Translator)
   const {
@@ -170,7 +165,7 @@ export function UnifiedDashboard() {
   const showError = poolError || translatorDown || jdcDown;
   // A degraded JD stack is still mining through JDC. Offering Start Mining
   // there would recreate JDC and send it back to the primary pool.
-  const configuredButStopped = isOrchestrated && isConfigured && !isRunning && !isDegraded;
+  const configuredButStopped = capabilities.lifecycle && isConfigured && !isRunning && !isDegraded;
   // JDC is connected while the Translator is down: SV1 firmware is offline.
   const translatorOutage = isDegraded && connectionStatus === 'degraded';
   // JDC and the Translator only go back to the primary pool after a restart.
@@ -184,20 +179,25 @@ export function UnifiedDashboard() {
   const showTranslatorRestarting = translatorOutage && !headerTranslatorFailing &&
     (degradedForSecs ?? 0) >= TRANSLATOR_BANNER_DELAY_SECS;
   const configurationIssue = configurationIssues[0] ?? null;
-  const canReviewConfiguration = configurationIssue?.code !== 'saved-setup-unavailable' &&
+  const canReviewConfiguration = capabilities.setup &&
+    configurationIssue?.code !== 'saved-setup-unavailable' &&
     // Setup can't change the version the node runs, so it can't resolve this.
     configurationIssue?.code !== BITCOIN_CORE_VERSION_UNSUPPORTED_ISSUE;
-  const canResetConfiguration = configurationIssue?.code === 'saved-setup-unavailable';
+  const canResetConfiguration = capabilities.setup && configurationIssue?.code === 'saved-setup-unavailable';
 
   // log-derived diagnostics from the API
-  const { data: logDiagnostics } = useLogDiagnostics();
-  const diagnostics = logDiagnostics?.diagnostics ?? [];
+  const { data: logDiagnostics } = useLogDiagnostics(capabilities.diagnostics);
+  const diagnostics = capabilities.diagnostics ? (logDiagnostics?.diagnostics ?? []) : [];
 
   // Saved pools whose preset has moved to a new endpoint. They keep the old
   // one until the operator applies the new one, since that restarts mining.
-  const { data: savedConfig } = useQuery({ queryKey: ['saved-config'], queryFn: getCurrentConfig });
+  const { data: savedConfig } = useQuery({
+    queryKey: ['saved-config'],
+    queryFn: getCurrentConfig,
+    enabled: capabilities.settings,
+  });
   const { updateConfig, isUpdatingConfig, updateConfigError } = useControlApi();
-  const movedPresetPools = getMovedPresetPools(savedConfig);
+  const movedPresetPools = capabilities.settings ? getMovedPresetPools(savedConfig) : [];
 
   const [isStarting, setIsStarting] = useState(false);
   const [startError, setStartError] = useState<string | null>(null);
@@ -415,18 +415,10 @@ export function UnifiedDashboard() {
     [tileMetricSources]
   );
 
-  const sv1BestDiffByChannelId = useMemo(() => {
-    const bestDiffByChannelId = new Map<number, number>();
-
-    if (!sv1ServerChannels) return bestDiffByChannelId;
-
-    [...sv1ServerChannels.extended_channels, ...sv1ServerChannels.standard_channels].forEach((channel) => {
-      const currentBestDiff = bestDiffByChannelId.get(channel.channel_id) ?? 0;
-      bestDiffByChannelId.set(channel.channel_id, Math.max(currentBestDiff, channel.best_diff));
-    });
-
-    return bestDiffByChannelId;
-  }, [sv1ServerChannels]);
+  const sv1BestDiffByChannelId = useMemo(
+    () => sv1BestDiffByChannel(sv1ServerChannels, translatorAggregatesChannels),
+    [sv1ServerChannels, translatorAggregatesChannels],
+  );
 
   const shareStatsEntries = useMemo(() => {
     if (!serverChannels) return [];
@@ -456,11 +448,11 @@ export function UnifiedDashboard() {
   const hasBestDiffSource = isJdMode ? !!sv2Clients : !!sv1ServerChannels;
 
   useEffect(() => {
-    if (isAggregatedTproxy && sortKey === 'best_diff') {
+    if (!showWorkerBestDiff && sortKey === 'best_diff') {
       setSortKey('connection_id');
       setSortDir('asc');
     }
-  }, [isAggregatedTproxy, sortKey]);
+  }, [showWorkerBestDiff, sortKey]);
 
   type DashboardWorkerRow = DownstreamWorkerRow & { search_text: string };
 
@@ -568,10 +560,11 @@ export function UnifiedDashboard() {
       activePoolIndex={activePoolIndex ?? undefined}
       uptime={uptime}
       translatorFailing={headerTranslatorFailing}
+      canManageLifecycle={capabilities.lifecycle}
     >
       {/* Backend connection error banner */}
       {isBackendError && (
-        <ConnectionAlert isOrchestrated={isOrchestrated} className="mb-4" />
+        <ConnectionAlert hasLastKnownStatus={hasLastKnownStatus} className="mb-4" />
       )}
 
       {/* Configuration recovery banner. This takes precedence over starting
@@ -700,7 +693,7 @@ export function UnifiedDashboard() {
       )}
 
       {/* JDC fell back to solo mining after every pool failed (JD mode) */}
-      {!configurationIssue && soloFallback && (
+      {!configurationIssue && soloFallback === true && (
         <Alert variant="warning">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div className="flex flex-col gap-1">
@@ -710,9 +703,11 @@ export function UnifiedDashboard() {
                 find a block, the reward goes to your solo fallback address.
               </span>
             </div>
-            <RestartMiningButton onClick={handleStartMining} isRestarting={isStarting}>
-              Try my pools again
-            </RestartMiningButton>
+            {capabilities.lifecycle && (
+              <RestartMiningButton onClick={handleStartMining} isRestarting={isStarting}>
+                Try my pools again
+              </RestartMiningButton>
+            )}
           </div>
         </Alert>
       )}
@@ -725,12 +720,14 @@ export function UnifiedDashboard() {
               <AlertTitle>Switched to a fallback pool</AlertTitle>
               <span>
                 Your primary pool connection failed. Mining continues on {fallbackPoolLabel}.
-                Retry to reconnect to your primary pool.
+                {capabilities.lifecycle ? ' Retry to reconnect to your primary pool.' : ''}
               </span>
             </div>
-            <RestartMiningButton onClick={handleStartMining} isRestarting={isStarting}>
-              Retry
-            </RestartMiningButton>
+            {capabilities.lifecycle && (
+              <RestartMiningButton onClick={handleStartMining} isRestarting={isStarting}>
+                Retry
+              </RestartMiningButton>
+            )}
           </div>
         </Alert>
       )}
@@ -763,7 +760,21 @@ export function UnifiedDashboard() {
       )}
 
       {/* Translator down while JDC keeps mining (JD mode) */}
-      {!configurationIssue && showTranslatorRestarting && (
+      {!configurationIssue && !capabilities.lifecycle && (showTranslatorRestarting || showTranslatorFailing) && (
+        <Alert variant={showTranslatorFailing ? 'destructive' : 'warning'}>
+          <div className="flex flex-col gap-1">
+            <AlertTitle>
+              {showTranslatorFailing ? 'The Translator is still unreachable' : 'The Translator is unreachable'}
+            </AlertTitle>
+            <span>
+              {showTranslatorFailing
+                ? "Miners on SV2 firmware keep mining through JDC, but miners on SV1 firmware can't connect. Check the Translator service on your host."
+                : 'Miners on SV2 firmware keep mining through JDC. Miners on SV1 firmware will reconnect once the Translator is back.'}
+            </span>
+          </div>
+        </Alert>
+      )}
+      {!configurationIssue && capabilities.lifecycle && showTranslatorRestarting && (
         <Alert variant="warning">
           <div className="flex flex-col gap-1">
             <AlertTitle>The Translator is restarting</AlertTitle>
@@ -774,14 +785,16 @@ export function UnifiedDashboard() {
           </div>
         </Alert>
       )}
-      {!configurationIssue && showTranslatorFailing && (
+      {!configurationIssue && capabilities.lifecycle && showTranslatorFailing && (
         <Alert variant="destructive">
           <div className="flex flex-col gap-1">
             <AlertTitle>The Translator keeps stopping</AlertTitle>
             <span>
               Miners on SV2 firmware keep mining through JDC, but miners on SV1 firmware
-              can't connect. The Translator is restarted automatically; check its logs in
-              Settings → Logs if this continues.
+              can't connect. The Translator is restarted automatically;{' '}
+              {capabilities.logs
+                ? 'check its logs in Settings → Logs if this continues.'
+                : 'check the Translator service if this continues.'}
             </span>
           </div>
         </Alert>
@@ -791,7 +804,9 @@ export function UnifiedDashboard() {
       {!configurationIssue && !dockerError && (startError || (showError && !configuredButStopped && !isDegraded && diagnostics.length === 0)) && (
         <Alert variant="destructive">
           <p>
-            {startError || 'Cannot connect to pool. Make sure mining services are running.'}
+            {startError || (capabilities.diagnostics
+              ? 'Cannot connect to pool. Make sure mining services are running.'
+              : 'Cannot reach the monitoring API. Make sure your mining services are running.')}
           </p>
         </Alert>
       )}
@@ -799,8 +814,10 @@ export function UnifiedDashboard() {
       {/* log-derived Diagnostic Banners */}
       {diagnostics.map((diagnostic) => {
         const showBitcoinSetupButton =
-          diagnostic.code === BITCOIN_CORE_VERSION_MISMATCH_CODE ||
-          diagnostic.code === BITCOIN_CORE_DISCONNECTED_CODE;
+          capabilities.setup && (
+            diagnostic.code === BITCOIN_CORE_VERSION_MISMATCH_CODE ||
+            diagnostic.code === BITCOIN_CORE_DISCONNECTED_CODE
+          );
 
         return (
           <Alert
@@ -956,10 +973,12 @@ export function UnifiedDashboard() {
       </div>
 
       {/* Miner Connection Info */}
-      <div>
-        <h2 className="text-sm font-semibold text-muted-foreground uppercase tracking-widest mb-3">Point your miners to</h2>
-        <MinerConnectionInfo isJdMode={isJdMode} />
-      </div>
+      {capabilities.settings && (
+        <div>
+          <h2 className="text-sm font-semibold text-muted-foreground uppercase tracking-widest mb-3">Point your miners to</h2>
+          <MinerConnectionInfo isJdMode={isJdMode} />
+        </div>
+      )}
 
       {/* Main Chart - Real data accumulated over time */}
       <HashrateChart
@@ -1015,7 +1034,7 @@ export function UnifiedDashboard() {
               else { setSortKey(key); setSortDir('asc'); }
               setCurrentPage(1);
             }}
-            showBestDiff={!isAggregatedTproxy}
+            showBestDiff={showWorkerBestDiff}
           />
 
           {/* Pagination Footer */}

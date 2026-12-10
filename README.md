@@ -56,6 +56,72 @@ can reach the device's web interface.
     `rm -f /app/data/config/credential.json`
   - **Dev:** delete `data/config/credential.json` from the project root
 
+## External Stack Mode (No Docker)
+
+If another supervisor already runs Translator Proxy (and optionally JD Client)
+— for example StartOS, Docker Compose, systemd, Kubernetes, or Umbrel without
+Docker-in-Docker — run `sv2-ui` with `SV2_UI_STACK=external` so it never
+contacts a Docker daemon or stops your services on exit.
+
+Example against services on a shared Docker network (replace `translator` and
+`jdc` with your service hostnames, or use `--network host` on Linux with
+`http://127.0.0.1:9092` / `http://127.0.0.1:9091`):
+
+```bash
+docker run --rm \
+  --name sv2-ui \
+  --network my-sv2-network \
+  -p 8080:8080 \
+  -e SV2_UI_STACK=external \
+  -e TRANSLATOR_MONITORING_URL=http://translator:9092 \
+  -e JDC_MONITORING_URL=http://jdc:9091 \
+  -v sv2-config:/app/data/config \
+  stratumv2/sv2-ui:main
+```
+
+- `TRANSLATOR_MONITORING_URL` and `JDC_MONITORING_URL` must be **base URLs**
+  without `/api` or `/api/v1` (e.g. `http://translator:9092`), and are accepted
+  only when `SV2_UI_STACK=external`.
+- `TRANSLATOR_MONITORING_URL` is required in external mode.
+- `JDC_MONITORING_URL` is optional: omit it for Translator-only (No-JD) stacks.
+  **Packagers:** any setup that runs a JD Client **must** set
+  `JDC_MONITORING_URL` — without it, `sv2-ui` treats the setup as
+  Translator-only and miners connected directly to the JD Client will not
+  appear.
+- Service status reflects monitoring API reachability (`/api/v1/health`) rather
+  than upstream pool state (since JDC also serves `/api/v1/health` during solo
+  mining or solo fallback).
+
+### Capabilities by Mode
+
+The server reports its available capabilities on `/api/status`, and each UI
+control and API route checks its own capability:
+
+| Capability | Controls & routes | Docker (`default`) | External (`SV2_UI_STACK=external`) |
+|---|---|---|---|
+| `setup` | Setup wizard, Reset setup, Bitcoin node discovery/validation | On | Off |
+| `settings` | Settings > Configuration editor, `Point your miners to` | On | Off |
+| `lifecycle` | Start, Stop, Restart, automatic Translator recovery | On | Off |
+| `logs` | Settings > Logs viewer and log export | On | Off |
+| `diagnostics` | Active pool / fallback / solo-fallback status, log-derived failure banners, Telegram **Pool failover** alert | On | Off |
+
+What is not shown in external mode today (until `sv2-apps` exposes this state on
+its monitoring API):
+
+- Active upstream pool name, fallback-pool switches, and solo fallback on the
+  dashboard and in Telegram alerts (the **Pool failover** toggle is hidden;
+  block found, best difficulty, start/stop, worker, rejected-share, and summary
+  updates still work).
+- Log-derived connection failure reasons, the **Logs** tab, and Start / Stop /
+  Restart / Reset setup controls.
+- **Point your miners to** (the external supervisor owns listener ports and JDC
+  Noise keys).
+- The per-worker **Best Diff** column in the workers table (hidden when
+  `sv2-ui` cannot verify whether the Translator runs with
+  `aggregate_channels = false`; the top-level **Best Difficulty** tile still
+  works).
+- Running `sv2-apps` image versions on the Support page.
+
 ### macOS (Docker Desktop)
 
 ```bash

@@ -27,7 +27,7 @@ import { ExperimentalTab } from '@/components/settings/ExperimentalTab';
 export function Settings() {
   const { config, updateConfig, resetConfig } = useUiConfig();
   const { status: connectionStatus, statusLabel: connectionLabel, activePoolAddress, activePoolPort, activePoolAuthorityPublicKey, activePoolIndex, uptime, translatorFailing: headerTranslatorFailing } = useConnectionStatus();
-  const { mode } = useSetupStatus();
+  const { capabilities, mode } = useSetupStatus();
   const isJdMode = mode === 'jd';
   const { recoveryKeySet, regenerateRecoveryKey, changePassword } = useAuth();
   const [revealedKey, setRevealedKey] = useState<string | null>(null);
@@ -79,8 +79,15 @@ export function Settings() {
       },
     );
   };
-  const [activeTab, setActiveTab] = useState('configuration');
-  const { data: rawLogs, isLoading: logsLoading } = useContainerLogs(activeTab === 'logs');
+  const showConfigurationTab = capabilities.settings || capabilities.lifecycle || capabilities.setup;
+  const showLogsTab = capabilities.logs;
+  const [activeTab, setActiveTab] = useState(showConfigurationTab ? 'configuration' : 'appearance');
+  useEffect(() => {
+    if ((activeTab === 'configuration' && !showConfigurationTab) || (activeTab === 'logs' && !showLogsTab)) {
+      setActiveTab(showConfigurationTab ? 'configuration' : 'appearance');
+    }
+  }, [activeTab, showConfigurationTab, showLogsTab]);
+  const { data: rawLogs, isLoading: logsLoading } = useContainerLogs(showLogsTab && activeTab === 'logs');
   const logoInputRef = useRef<HTMLInputElement>(null);
   const [logoError, setLogoError] = useState<string | null>(null);
 
@@ -122,6 +129,12 @@ export function Settings() {
 
   const primaryHex = hslToHex(config.primaryColor);
 
+  const tabGridColsClass = showConfigurationTab && showLogsTab
+    ? 'sm:grid-cols-5 lg:w-[750px]'
+    : showConfigurationTab || showLogsTab
+      ? 'sm:grid-cols-4 lg:w-[600px]'
+      : 'sm:grid-cols-3 lg:w-[450px]';
+
   return (
     <Shell
       connectionStatus={connectionStatus}
@@ -132,39 +145,46 @@ export function Settings() {
       activePoolIndex={activePoolIndex ?? undefined}
       uptime={uptime}
       translatorFailing={headerTranslatorFailing}
+      canManageLifecycle={capabilities.lifecycle}
     >
       <div className="space-y-8">
         <div className="flex items-center justify-between">
           <div>
             <h2 className="text-2xl font-bold tracking-tight">Settings</h2>
             <p className="text-muted-foreground">
-              Manage your configuration, appearance, and experimental features.
+              {showConfigurationTab
+                ? 'Manage your configuration, appearance, and experimental features.'
+                : 'Manage your appearance, security, and experimental features.'}
             </p>
           </div>
         </div>
 
         <Tabs defaultValue="configuration" value={activeTab} onValueChange={setActiveTab} className="space-y-6">
-          <TabsList className="flex w-full justify-start overflow-x-auto [&>button]:shrink-0 sm:grid sm:grid-cols-5 lg:w-[750px]">
-            <TabsTrigger value="configuration">Configuration</TabsTrigger>
-            <TabsTrigger value="logs">Logs</TabsTrigger>
+          <TabsList className={`flex w-full justify-start overflow-x-auto [&>button]:shrink-0 sm:grid ${tabGridColsClass}`}>
+            {showConfigurationTab && <TabsTrigger value="configuration">Configuration</TabsTrigger>}
+            {showLogsTab && <TabsTrigger value="logs">Logs</TabsTrigger>}
             <TabsTrigger value="appearance">Appearance</TabsTrigger>
             <TabsTrigger value="security">Security</TabsTrigger>
             <TabsTrigger value="experimental">Experimental</TabsTrigger>
           </TabsList>
 
-          <TabsContent value="configuration">
-            <ConfigurationTab />
-          </TabsContent>
+          {showConfigurationTab && (
+            <TabsContent value="configuration">
+              <ConfigurationTab />
+            </TabsContent>
+          )}
 
-          <TabsContent value="logs">
-            <div className="animate-in slide-in-from-bottom-2 duration-300">
-              <ContainerLogsPanel
-                lines={rawLogs?.lines ?? []}
-                isLoading={logsLoading}
-                isJdMode={isJdMode}
-              />
-            </div>
-          </TabsContent>
+          {showLogsTab && (
+            <TabsContent value="logs">
+              <div className="animate-in slide-in-from-bottom-2 duration-300">
+                <ContainerLogsPanel
+                  lines={rawLogs?.lines ?? []}
+                  isLoading={logsLoading}
+                  isJdMode={isJdMode}
+                />
+              </div>
+            </TabsContent>
+          )}
 
           <TabsContent value="appearance">
             <div className="space-y-6 animate-in slide-in-from-bottom-2 duration-300">

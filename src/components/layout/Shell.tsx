@@ -65,6 +65,8 @@ interface ShellProps {
   uptime?: number;
   /** The Translator has stayed down for a minute while JDC was connected upstream. */
   translatorFailing?: boolean;
+  /** Whether sv2-ui manages service lifecycle (automatic Translator restarts). */
+  canManageLifecycle?: boolean;
 }
 
 export function Shell({
@@ -78,6 +80,7 @@ export function Shell({
   activePoolIndex,
   uptime,
   translatorFailing = false,
+  canManageLifecycle = true,
 }: ShellProps) {
   const [location, navigate] = useLocation();
   const { isDark, toggle } = useTheme();
@@ -108,9 +111,11 @@ export function Shell({
     ? formatEndpoint(activePoolAddress, activePoolPort)
     : null;
   const statusHint = isDegraded
-    ? translatorFailing
-      ? 'The Translator keeps stopping. SV2 firmware keeps mining; SV1 firmware cannot connect. Check the logs in Settings.'
-      : 'The Translator is restarting. SV2 firmware keeps mining; SV1 firmware reconnects automatically.'
+    ? !canManageLifecycle
+      ? 'The Translator is unreachable. SV2 firmware keeps mining through JDC; SV1 firmware cannot connect.'
+      : translatorFailing
+        ? 'The Translator keeps stopping. SV2 firmware keeps mining; SV1 firmware cannot connect. Check the logs in Settings.'
+        : 'The Translator is restarting. SV2 firmware keeps mining; SV1 firmware reconnects automatically.'
     : onFallbackPool
       ? 'The connection to your primary pool failed, so mining switched to a fallback pool.'
       : undefined;
@@ -223,7 +228,7 @@ export function Shell({
                       )}
                       {isDegraded && (
                         <span className={cn('shrink-0', translatorFailing ? 'text-red-500' : 'text-amber-500')}>
-                          {translatorFailing ? '· SV1 offline' : '· SV1 reconnecting'}
+                          {(!canManageLifecycle || translatorFailing) ? '· SV1 offline' : '· SV1 reconnecting'}
                         </span>
                       )}
                     </span>

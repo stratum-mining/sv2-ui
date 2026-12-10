@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { isTelegramExperimentOpen } from './settings/ExperimentalTab';
+import { getVisibleTelegramAlertOptions, isTelegramExperimentOpen } from './settings/ExperimentalTab';
 
 test('keeps an unconfigured Telegram experiment closed until it is enabled', () => {
   const settings = {
@@ -34,4 +34,15 @@ test('uses the backend notification state after Telegram is paired', () => {
 
   assert.equal(isTelegramExperimentOpen(settings, true), false);
   assert.equal(isTelegramExperimentOpen({ ...settings, enabled: true }, false), true);
+});
+
+test('offers the Pool failover alert only when pool diagnostics are available', () => {
+  assert.equal(
+    getVisibleTelegramAlertOptions(true).some((option) => option.key === 'notifyOnPoolChange'),
+    true,
+  );
+  assert.equal(
+    getVisibleTelegramAlertOptions(false).some((option) => option.key === 'notifyOnPoolChange'),
+    false,
+  );
 });

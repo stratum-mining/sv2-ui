@@ -121,6 +121,14 @@ export interface ContainerLogsResponse {
   lines: ContainerLogLine[];
 }
 
+export interface ServerCapabilities {
+  lifecycle: boolean;
+  logs: boolean;
+  setup: boolean;
+  settings: boolean;
+  diagnostics: boolean;
+}
+
 export interface VersionInfo {
   /**
    * The sv2-ui release tag the image was built from, `main` for development

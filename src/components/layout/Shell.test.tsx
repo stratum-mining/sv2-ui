@@ -226,3 +226,24 @@ test('keeps the fallback mark while the Translator restarts', () => {
   assert.match(html, /Connected to SRI Pool \(fallback\)/);
   assert.match(html, /SV1 reconnecting/);
 });
+
+test('says SV1 is offline immediately when sv2-ui does not manage service lifecycle', () => {
+  const queryClient = new QueryClient();
+  const html = renderToStaticMarkup(
+    <QueryClientProvider client={queryClient}>
+      <Router ssrPath="/">
+        <Shell
+          connectionStatus="degraded"
+          connectionLabel="Services online"
+          canManageLifecycle={false}
+        >
+          <div>dashboard</div>
+        </Shell>
+      </Router>
+    </QueryClientProvider>,
+  );
+
+  assert.match(html, /Services online/);
+  assert.match(html, /SV1 offline/);
+  assert.doesNotMatch(html, /SV1 reconnecting/);
+});

@@ -1,3 +1,4 @@
+import { formatSupportedVersions } from '@sv2-ui/shared';
 import type { SetupMode } from '@sv2-ui/shared';
 import type {
   AutoRetryPolicy,
@@ -11,8 +12,14 @@ import type {
 const UNKNOWN_USER_REGEX =
   /OpenMiningChannelError\(request_id: \d+, error_code: unknown-user\)/;
 
+// JDC asks the node for its version on a connection of its own before it
+// connects for templates, so a node that goes away at that point is reported
+// as a failed version detection.
 const JDC_BITCOIN_CORE_DISCONNECTED_REGEX =
-  /Failed to (create BitcoinCoreToSv2|get response):.*(CannotConnectToUnixSocket|CapnpError\(Error \{ kind: Disconnected|Disconnected: Peer disconnected)/;
+  /Failed to (create BitcoinCoreToSv2|get response):.*(CannotConnectToUnixSocket|CapnpError\(Error \{ kind: Disconnected|Disconnected: Peer disconnected|VersionDetection \{ details: "Disconnected)/;
+
+// JDC never reached the node, whatever the reason.
+const JDC_BITCOIN_CORE_CONNECTION_FAILED_REGEX = /Failed to create BitcoinCoreToSv2:/;
 
 const JDC_BITCOIN_CORE_IBD_HINT_REGEX =
   /Is the Bitcoin node undergoing IBD\?/;
@@ -23,8 +30,16 @@ const JDC_BITCOIN_CORE_IBD_CONTEXT_REGEX =
 const JDC_BITCOIN_CORE_IBD_RECOVERY_REGEX =
   /Required template data received, ready to accept connections/;
 
-const JDC_BITCOIN_CORE_UNSUPPORTED_MINING_INTERFACE_REGEX =
-  /(Old mining interface \(@[^)]+\) not supported\. Please update your client!|Failed to create BitcoinCoreToSv2:.*CapnpError\(Error \{ kind: Unimplemented,.*interfaceName = capnp\/init\.capnp:Init)/;
+// JDC reads the node's major version every time it connects, and refuses a
+// version it has no IPC client for.
+const JDC_BITCOIN_CORE_UNSUPPORTED_VERSION_REGEX =
+  /Failed to create BitcoinCoreToSv2: UnsupportedVersion \{ major: (\d+) \}/;
+
+// From Bitcoin Core 32 on, JDC reads the version with the `getnetworkinfo` RPC,
+// which it sends over IPC under an empty user name. A node whose `rpcwhitelist`
+// does not allow that call to that user answers nothing.
+const JDC_BITCOIN_CORE_VERSION_REFUSED_REGEX =
+  /Failed to create BitcoinCoreToSv2: VersionDetection \{ details: ".*getnetworkinfo did not tell the version/;
 
 const JDC_BLOCK_SUBMISSION_FAILED_REGEX = /Failed to handle submit solution:/;
 
@@ -115,6 +130,18 @@ export function jdcBitcoinCoreDisconnectedParser(
 export function jdcBitcoinCoreInitialBlockDownloadParser(
   lines: ContainerLogLine[]
 ): LogDiagnostic | null {
+  // JDC logs the hint while it waits for its first template, whether or not it
+  // has reached the node, and can log it before or after the connection error
+  // depending on the mining mode. A JDC that failed to connect stops, so in its
+  // logs the hint says nothing about the node.
+  const neverReachedNode = lines.some(
+    ({ container, message }) =>
+      container === 'jdc' && JDC_BITCOIN_CORE_CONNECTION_FAILED_REGEX.test(message)
+  );
+  if (neverReachedNode) {
+    return null;
+  }
+
   let latestIbdHintIndex = -1;
   let latestRecoveryIndex = -1;
 
@@ -177,12 +204,50 @@ export function jdcBitcoinCoreInitialBlockDownloadParser(
   };
 }
 
-export function jdcBitcoinCoreUnsupportedMiningInterfaceParser(
+export function jdcBitcoinCoreUnsupportedVersionParser(
   lines: ContainerLogLine[]
 ): LogDiagnostic | null {
   const matches = lines.filter(
     ({ container, message }) =>
-      container === 'jdc' && JDC_BITCOIN_CORE_UNSUPPORTED_MINING_INTERFACE_REGEX.test(message)
+      container === 'jdc' && JDC_BITCOIN_CORE_UNSUPPORTED_VERSION_REGEX.test(message)
+  );
+
+  if (matches.length === 0) {
+    return null;
+  }
+
+  const major = JDC_BITCOIN_CORE_UNSUPPORTED_VERSION_REGEX.exec(matches[0].message)?.[1];
+  const evidence: DiagnosticEvidence[] = matches.map(
+    ({ container, stream, timestamp, raw }) => ({
+      container,
+      stream,
+      timestamp,
+      line: raw,
+    })
+  );
+
+  return {
+    code: 'jdc-bitcoin-core-unsupported-version',
+    severity: 'error' as DiagnosticSeverity,
+    title: 'Your Bitcoin Core version is not supported',
+    message:
+      `Your node runs Bitcoin Core ${major}.x, and this version of SV2 UI supports ${formatSupportedVersions()}.`,
+    recommendation:
+      'Switch the node to a supported version, or check whether a newer SV2 UI supports this one. ' +
+      'Mining then starts by itself within a few minutes.',
+    streamId: 'mining-services',
+    containers: ['jdc'],
+    detectedAt: matches[0].timestamp,
+    evidence,
+  };
+}
+
+export function jdcBitcoinCoreVersionRefusedParser(
+  lines: ContainerLogLine[]
+): LogDiagnostic | null {
+  const matches = lines.filter(
+    ({ container, message }) =>
+      container === 'jdc' && JDC_BITCOIN_CORE_VERSION_REFUSED_REGEX.test(message)
   );
 
   if (matches.length === 0) {
@@ -199,13 +264,14 @@ export function jdcBitcoinCoreUnsupportedMiningInterfaceParser(
   );
 
   return {
-    code: 'jdc-bitcoin-core-unsupported-mining-interface',
+    code: 'jdc-bitcoin-core-version-refused',
     severity: 'error' as DiagnosticSeverity,
-    title: 'Bitcoin Core version does not match',
+    title: 'Bitcoin Core did not report its version',
     message:
-      'JDC is set up for a different Bitcoin Core version than the node that is running.',
+      'JDC asks your node for its version before it starts mining, and the node refused the request.',
     recommendation:
-      'Open Bitcoin setup, which reads the version from your node, and start mining again.',
+      'If bitcoin.conf sets rpcwhitelist, add the line rpcwhitelist=:getnetworkinfo and restart Bitcoin Core. ' +
+      'Mining then starts by itself within a few minutes.',
     streamId: 'mining-services',
     containers: ['jdc'],
     detectedAt: matches[0].timestamp,
@@ -378,8 +444,11 @@ export function upstreamClosedBeforeChannelParser(
 //
 // autoRetry encodes what the auto-start reconciler may do while the scenario
 // is diagnosed on a stopped stack (see AutoRetryPolicy):
-// - unknown-user / unsupported-mining-interface: fatal and fixed only via a
-//   config change, which restarts the stack itself. Never auto-restart.
+// - unknown-user: fatal and fixed only via a config change, which restarts the
+//   stack itself. Never auto-restart.
+// - unsupported-version / version-refused: fixed on the node, by changing its
+//   version or its bitcoin.conf, and nothing in sv2-ui restarts the stack after
+//   that. So retry; the quick-exit backoff paces the attempts.
 // - jdc-bitcoin-core-disconnected: the JD start path gates on a Bitcoin Core
 //   socket probe, so retry and let that probe decide when to restart.
 // - invalid-certificate: caused by clock skew that NTP may fix on its own, so
@@ -389,8 +458,8 @@ export function upstreamClosedBeforeChannelParser(
 // - upstream-closed-before-channel: only reachable in no-JD mode. It is
 //   caused by no downstream miner connecting in time, which resolves when
 //   one does, so retry.
-// - block-submission-failed: JDC keeps running after it, and restarting a
-//   stopped stack is what checks the node's version again, so retry.
+// - block-submission-failed: JDC keeps running after it, so a stack that is
+//   stopped with it in its logs stopped for another reason. Retry.
 export const logParsers: LogParser[] = [
   { code: 'unknown-user', match: unknownUserParser, autoRetry: 'never' },
   {
@@ -404,9 +473,14 @@ export const logParsers: LogParser[] = [
     autoRetry: 'retry',
   },
   {
-    code: 'jdc-bitcoin-core-unsupported-mining-interface',
-    match: jdcBitcoinCoreUnsupportedMiningInterfaceParser,
-    autoRetry: 'never',
+    code: 'jdc-bitcoin-core-unsupported-version',
+    match: jdcBitcoinCoreUnsupportedVersionParser,
+    autoRetry: 'retry',
+  },
+  {
+    code: 'jdc-bitcoin-core-version-refused',
+    match: jdcBitcoinCoreVersionRefusedParser,
+    autoRetry: 'retry',
   },
   {
     code: 'jdc-block-submission-failed',

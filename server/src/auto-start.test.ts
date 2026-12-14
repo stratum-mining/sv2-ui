@@ -500,3 +500,23 @@ test('does not read logs when the stack is running', async () => {
   assert.equal(logReads, 1, 'running stack skips the diagnostics read');
   assert.deepEqual(calls, ['release', 'release']);
 });
+
+// As a JDC built from sv2-apps 008ab51 reports a node newer than it supports.
+const UNSUPPORTED_VERSION_LOGS = [
+  logLine(
+    'jdc',
+    'jd_client_sv2::template_receiver::bitcoin_core: Failed to create BitcoinCoreToSv2: UnsupportedVersion { major: 33 }',
+  ),
+];
+
+test('keeps retrying a JDC that refused the node\'s version, so mining resumes once the node changes', async () => {
+  clock.now = START_TIME;
+  const { reconciler, calls } = makeReconciler({
+    containers: { translator: DOWN, jdc: DOWN },
+    logs: UNSUPPORTED_VERSION_LOGS,
+  });
+
+  await reconciler.reconcile();
+
+  assert.ok(calls.includes('startStack'));
+});

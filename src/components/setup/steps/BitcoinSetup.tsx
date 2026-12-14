@@ -2,7 +2,6 @@ import { useState, useEffect, useRef } from 'react';
 import {
   DEFAULT_BITCOIN_PATHS,
   computeDefaultSocketPath,
-  formatBitcoinCoreVersion,
   inferOsFromDataDir,
   ALL_NETWORKS,
   SUPPORTED_NETWORKS,
@@ -13,15 +12,12 @@ import { StepProps, BitcoinConfig } from '../types';
 import { Apple, Terminal, Pencil, Check, Loader2, RotateCw } from 'lucide-react';
 import { Alert } from '@/components/ui/alert';
 import { UmbrelIcon } from '../icons/UmbrelIcon';
-import { useBitcoinCoreVersionCheck, usableCoreVersion } from '@/hooks/useBitcoinCoreVersionCheck';
 import { useBitcoinSocketValidation } from '@/hooks/useBitcoinSocketValidation';
 import { useHostEnv } from '@/hooks/useHostEnv';
 import type { BitcoinRpcDiscoveryResult } from '@/hooks/useBitcoinRpcDiscovery';
 import { BitcoinNetworkSelector } from '../BitcoinNetworkSelector';
 
 interface BitcoinSetupProps extends StepProps {
-  notice?: string | null;
-  onDismissNotice?: () => void;
   discoveredNodes?: BitcoinRpcDiscoveryResult[];
 }
 
@@ -59,7 +55,7 @@ export function discoveryPrefillNode(
   return discoveredNodes.find(node => node.network === 'mainnet') ?? discoveredNodes[0];
 }
 
-export function BitcoinSetup({ data, updateData, onNext, notice, onDismissNotice, discoveredNodes }: BitcoinSetupProps) {
+export function BitcoinSetup({ data, updateData, onNext, discoveredNodes }: BitcoinSetupProps) {
   const { regtestEnabled } = useHostEnv();
   const availableNetworks = regtestEnabled ? ALL_NETWORKS : SUPPORTED_NETWORKS;
   const [os, setOs] = useState<OperatingSystem>(data.bitcoin?.os || 'linux');
@@ -100,28 +96,16 @@ export function BitcoinSetup({ data, updateData, onNext, notice, onDismissNotice
     retry: retrySocketValidation,
   } = useBitcoinSocketValidation(socketPath, network);
 
-  const socketIsUp = isValid && !isChecking;
-  const versionCheck = useBitcoinCoreVersionCheck(
-    { os, network, customDataDir, socketPath },
-    socketIsUp,
-  );
-  const coreVersion = usableCoreVersion(versionCheck.state, socketIsUp);
-
   useEffect(() => {
     updateData({
       bitcoin: {
-        core_version: coreVersion,
         os,
         network,
         customDataDir,
         socket_path: socketPath,
       } as BitcoinConfig,
     });
-  }, [coreVersion, os, network, customDataDir, socketPath, updateData, discoveryApplied, discoveredNodes]);
-
-  useEffect(() => {
-    if (coreVersion) onDismissNotice?.();
-  }, [coreVersion, onDismissNotice]);
+  }, [os, network, customDataDir, socketPath, updateData, discoveryApplied, discoveredNodes]);
 
   const resetPath = () => { setManualSocketPath(''); setIsEditingPath(false); };
 
@@ -211,12 +195,6 @@ export function BitcoinSetup({ data, updateData, onNext, notice, onDismissNotice
           </p>
         )}
       </div>
-
-      {notice && (
-        <Alert variant="warning">
-          <span>{notice}</span>
-        </Alert>
-      )}
 
       {os === 'umbrel' && !isChecking && socketError && (
         <Alert variant="warning">
@@ -319,43 +297,11 @@ export function BitcoinSetup({ data, updateData, onNext, notice, onDismissNotice
         )}
       </div>
 
-      {socketIsUp && (
-        <div>
-          <p className="block text-sm font-medium mb-3">{BITCOIN_MESSAGES.versionLabel}</p>
-          {versionCheck.state.phase === 'checking' && (
-            <Alert variant="neutral" className="items-center" icon={<Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}>
-              <span>{BITCOIN_MESSAGES.versionChecking}</span>
-            </Alert>
-          )}
-          {versionCheck.state.phase === 'ready' && (
-            <Alert variant="success" className="items-center">
-              <span>Bitcoin Core {formatBitcoinCoreVersion(versionCheck.state.version)}</span>
-            </Alert>
-          )}
-          {versionCheck.state.phase === 'starting' && (
-            <Alert variant="neutral" className="items-center" icon={<Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}>
-              <span>{BITCOIN_MESSAGES.versionNodeStarting}</span>
-            </Alert>
-          )}
-          {versionCheck.state.phase === 'failed' && (
-            <Alert variant="destructive">
-              <div className="flex-1 min-w-0 space-y-3">
-                <div className="space-y-1">
-                  <span className="block font-medium">{versionCheck.state.title}</span>
-                  <span className="block">{versionCheck.state.message}</span>
-                </div>
-                <RetryCheckButton onClick={() => versionCheck.retry()} isRefreshing={versionCheck.isRefreshing} />
-              </div>
-            </Alert>
-          )}
-        </div>
-      )}
-
       <div className="flex justify-center">
         <button
           type="button"
           onClick={onNext}
-          disabled={!coreVersion || isChecking || !!socketError}
+          disabled={!isValid || isChecking}
           className="h-11 px-10 rounded-full bg-primary text-primary-foreground hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 transition-colors font-medium disabled:opacity-50 disabled:cursor-not-allowed"
         >
           Continue

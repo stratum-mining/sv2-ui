@@ -9,7 +9,7 @@ import {
 } from '@sv2-ui/shared';
 import type { SetupData } from './types.js';
 
-const BASE_DATA_30: SetupData = {
+const BASE_DATA: SetupData = {
   miningMode: 'pool',
   mode: 'jd',
   miner_telemetry_cidr: '192.168.1.0/24',
@@ -22,7 +22,6 @@ const BASE_DATA_30: SetupData = {
   },
   fallbackPools: [],
   bitcoin: {
-    core_version: '30',
     network: 'testnet4',
     os: 'linux',
     customDataDir: '',
@@ -41,13 +40,8 @@ const BASE_DATA_30: SetupData = {
   },
 };
 
-const BASE_DATA_31: SetupData = {
-  ...BASE_DATA_30,
-  bitcoin: { ...BASE_DATA_30.bitcoin!, core_version: '31' },
-};
-
-const BASE_DATA_31_SOLO: SetupData = {
-  ...BASE_DATA_31,
+const BASE_DATA_SOLO: SetupData = {
+  ...BASE_DATA,
   miningMode: 'solo',
   pool: null,
 };
@@ -76,7 +70,7 @@ const NO_JD_DATA: SetupData = {
 };
 
 test('translator config uses advanced setup values', () => {
-  const config = generateTranslatorConfig(BASE_DATA_30);
+  const config = generateTranslatorConfig(BASE_DATA);
 
   assert.match(config, /min_individual_miner_hashrate = 100000000000000\.0/);
   assert.match(config, /downstream_extranonce2_size = 8/);
@@ -86,18 +80,18 @@ test('translator config uses advanced setup values', () => {
 });
 
 test('translator config omits payout verification for pool mining', () => {
-  const config = generateTranslatorConfig(BASE_DATA_30);
+  const config = generateTranslatorConfig(BASE_DATA);
 
   assert.doesNotMatch(config, /verify_payout/);
 });
 
 test('translator config enables payout verification for solo pool mining', () => {
   const config = generateTranslatorConfig({
-    ...BASE_DATA_30,
+    ...BASE_DATA,
     miningMode: 'solo',
     mode: 'no-jd',
     pool: {
-      ...BASE_DATA_30.pool!,
+      ...BASE_DATA.pool!,
       user_identity: 'tb1qexample',
     },
   });
@@ -108,15 +102,15 @@ test('translator config enables payout verification for solo pool mining', () =>
 
 test('translator config allows payout verification to be disabled for solo pool mining', () => {
   const config = generateTranslatorConfig({
-    ...BASE_DATA_30,
+    ...BASE_DATA,
     miningMode: 'solo',
     mode: 'no-jd',
     pool: {
-      ...BASE_DATA_30.pool!,
+      ...BASE_DATA.pool!,
       user_identity: 'tb1qexample',
     },
     translator: {
-      ...BASE_DATA_30.translator!,
+      ...BASE_DATA.translator!,
       verify_payout: false,
     },
   });
@@ -126,11 +120,11 @@ test('translator config allows payout verification to be disabled for solo pool 
 
 test('translator config disables payout verification for full donation solo identities', () => {
   const config = generateTranslatorConfig({
-    ...BASE_DATA_30,
+    ...BASE_DATA,
     miningMode: 'solo',
     mode: 'no-jd',
     pool: {
-      ...BASE_DATA_30.pool!,
+      ...BASE_DATA.pool!,
       user_identity: 'sri/donate/worker1',
     },
   });
@@ -141,12 +135,12 @@ test('translator config disables payout verification for full donation solo iden
 
 test('translator config omits payout verification for sovereign solo mining', () => {
   const config = generateTranslatorConfig({
-    ...BASE_DATA_30,
+    ...BASE_DATA,
     miningMode: 'solo',
     pool: null,
     fallbackPools: [],
     jdc: {
-      ...BASE_DATA_30.jdc!,
+      ...BASE_DATA.jdc!,
       jdc_signature: '',
     },
   });
@@ -165,7 +159,7 @@ test('translator config turns vardiff off only for a no-JD setup that saved it o
   );
   // The switch is not offered with Job Declaration, so a value saved before switching mode is ignored.
   assert.match(
-    generateTranslatorConfig({ ...BASE_DATA_30, translator: vardiffOff }),
+    generateTranslatorConfig({ ...BASE_DATA, translator: vardiffOff }),
     /^enable_vardiff = true$/m,
   );
 });
@@ -180,7 +174,7 @@ test('normalization keeps vardiff on when the saved value is missing', () => {
 });
 
 test('jdc config uses shared shares-per-minute and miner signature', () => {
-  const config = generateJdcConfig(BASE_DATA_30);
+  const config = generateJdcConfig(BASE_DATA);
 
   assert.ok(config);
   assert.match(config, /shares_per_minute = 12\.5/);
@@ -191,7 +185,7 @@ test('jdc config uses shared shares-per-minute and miner signature', () => {
 });
 
 test('jdc config presents a pre-issued certificate and never the authority secret key', () => {
-  const config = generateJdcConfig(BASE_DATA_30);
+  const config = generateJdcConfig(BASE_DATA);
 
   assert.ok(config);
   assert.match(config, /^static_private_key = "\w+"$/m);
@@ -203,14 +197,14 @@ test('jdc config presents a pre-issued certificate and never the authority secre
 
 test('jdc config writes the regtest network and reward address', () => {
   const config = generateJdcConfig({
-    ...BASE_DATA_30,
+    ...BASE_DATA,
     bitcoin: {
-      ...BASE_DATA_30.bitcoin!,
+      ...BASE_DATA.bitcoin!,
       network: 'regtest',
       socket_path: '/tmp/bitcoin/regtest/node.sock',
     },
     jdc: {
-      ...BASE_DATA_30.jdc!,
+      ...BASE_DATA.jdc!,
       coinbase_reward_address: 'bcrt1qw508d6qejxtdg4y5r3zarvary0c5xw7kygt080',
     },
   });
@@ -225,7 +219,7 @@ test('jdc config writes the regtest network and reward address', () => {
 
 test('miner telemetry config is omitted when LAN CIDR is blank', () => {
   const data = {
-    ...BASE_DATA_30,
+    ...BASE_DATA,
     miner_telemetry_cidr: '',
   };
 
@@ -239,10 +233,10 @@ test('miner telemetry config is omitted when LAN CIDR is blank', () => {
 
 test('normalization backfills advanced defaults for old saved configs', () => {
   const data = {
-    ...BASE_DATA_30,
+    ...BASE_DATA,
     miner_telemetry_cidr: undefined,
     translator: {
-      ...BASE_DATA_30.translator,
+      ...BASE_DATA.translator,
       min_hashrate: undefined,
       shares_per_minute: undefined,
       downstream_extranonce2_size: undefined,
@@ -261,9 +255,9 @@ test('normalization backfills advanced defaults for old saved configs', () => {
 
 test('normalization replaces an out-of-range downstream extranonce2 size', () => {
   const normalized = normalizeSetupData({
-    ...BASE_DATA_30,
+    ...BASE_DATA,
     translator: {
-      ...BASE_DATA_30.translator!,
+      ...BASE_DATA.translator!,
       downstream_extranonce2_size: 1_000_000_000_000,
     },
   });
@@ -274,11 +268,11 @@ test('normalization replaces an out-of-range downstream extranonce2 size', () =>
 
 test('normalization backfills payout verification only for solo pool mining', () => {
   const normalized = normalizeSetupData({
-    ...BASE_DATA_30,
+    ...BASE_DATA,
     miningMode: 'solo',
     mode: 'no-jd',
     pool: {
-      ...BASE_DATA_30.pool!,
+      ...BASE_DATA.pool!,
       user_identity: 'tb1qexample',
     },
   });
@@ -289,7 +283,7 @@ test('normalization backfills payout verification only for solo pool mining', ()
 
 test('normalization migrates legacy translator identity into primary and fallback pools', () => {
   const data = {
-    ...BASE_DATA_30,
+    ...BASE_DATA,
     pool: {
       name: 'Legacy Primary',
       address: 'legacy.primary',
@@ -304,7 +298,7 @@ test('normalization migrates legacy translator identity into primary and fallbac
     },
     fallbackPools: undefined,
     translator: {
-      ...BASE_DATA_30.translator,
+      ...BASE_DATA.translator,
       user_identity: 'legacy.worker',
     },
   } as unknown as SetupData;
@@ -320,7 +314,7 @@ test('normalization migrates legacy translator identity into primary and fallbac
 
 test('normalization migrates legacy jdc identity to the pool without changing pool-mode signature', () => {
   const data = {
-    ...BASE_DATA_30,
+    ...BASE_DATA,
     pool: {
       name: 'Legacy Primary',
       address: 'legacy.primary',
@@ -342,7 +336,7 @@ test('normalization migrates legacy jdc identity to the pool without changing po
 
 test('normalization preserves legacy sovereign solo identity as signature fallback', () => {
   const data = {
-    ...BASE_DATA_31_SOLO,
+    ...BASE_DATA_SOLO,
     mode: 'jd',
     jdc: {
       user_identity: 'legacy_solo_miner',
@@ -394,7 +388,7 @@ test('normalization does not aggregate a pool that only matches Braiins by addre
 });
 
 test('translator puts user_identity inside [[upstreams]] for JD mode', () => {
-  const config = generateTranslatorConfig(BASE_DATA_30);
+  const config = generateTranslatorConfig(BASE_DATA);
   const upstreamIdx = config.indexOf('[[upstreams]]');
   const identityIdx = config.indexOf('user_identity');
 
@@ -404,7 +398,7 @@ test('translator puts user_identity inside [[upstreams]] for JD mode', () => {
 });
 
 test('jdc in pool mode puts user_identity inside [[upstreams]]', () => {
-  const config = generateJdcConfig(BASE_DATA_30);
+  const config = generateJdcConfig(BASE_DATA);
 
   assert.ok(config);
   const upstreamIdx = config.indexOf('[[upstreams]]');
@@ -417,9 +411,9 @@ test('jdc in pool mode puts user_identity inside [[upstreams]]', () => {
 
 test('jdc config uses a custom JD port and defaults fallbacks to 3334', () => {
   const config = generateJdcConfig({
-    ...BASE_DATA_30,
+    ...BASE_DATA,
     pool: {
-      ...BASE_DATA_30.pool!,
+      ...BASE_DATA.pool!,
       jds_port: 3337,
     },
     fallbackPools: [
@@ -441,20 +435,20 @@ test('jdc config uses a custom JD port and defaults fallbacks to 3334', () => {
   assert.match(config.slice(fallbackIndex), /jds_port = 3334/);
 });
 
-test('jdc config writes Bitcoin Core IPC version', () => {
-  const config30 = generateJdcConfig(BASE_DATA_30);
-  const config31 = generateJdcConfig(BASE_DATA_31);
-  const config32 = generateJdcConfig({
-    ...BASE_DATA_30,
-    bitcoin: { ...BASE_DATA_30.bitcoin!, core_version: '32' },
-  });
+test('jdc config names no Bitcoin Core version, which JDC reads from the node', () => {
+  // Setups saved by releases that wrote the version still carry it.
+  const savedWithVersion = {
+    ...BASE_DATA,
+    bitcoin: { ...BASE_DATA.bitcoin!, core_version: '31' },
+  } as SetupData;
 
-  assert.ok(config30);
-  assert.ok(config31);
-  assert.ok(config32);
-  assert.match(config30, /\[template_provider_type\.BitcoinCoreIpc\]\nversion = 30/);
-  assert.match(config31, /\[template_provider_type\.BitcoinCoreIpc\]\nversion = 31/);
-  assert.match(config32, /\[template_provider_type\.BitcoinCoreIpc\]\nversion = 32/);
+  for (const data of [BASE_DATA, savedWithVersion]) {
+    const config = generateJdcConfig(data);
+
+    assert.ok(config);
+    assert.match(config, /\[template_provider_type\.BitcoinCoreIpc\]\nnetwork = "testnet4"\n/);
+    assert.doesNotMatch(config, /^version\s*=/m);
+  }
 });
 
 test('a node reporting Bitcoin Core 32.x over RPC is recognized as supported', () => {
@@ -463,20 +457,8 @@ test('a node reporting Bitcoin Core 32.x over RPC is recognized as supported', (
   assert.equal(formatSupportedVersions(), '30.x, 31.x, or 32.x');
 });
 
-test('jdc config maps legacy Bitcoin Core point versions to IPC majors', () => {
-  const legacyData = {
-    ...BASE_DATA_31,
-    bitcoin: { ...BASE_DATA_31.bitcoin!, core_version: '31.0' },
-  } as unknown as SetupData;
-
-  const config = generateJdcConfig(legacyData);
-
-  assert.ok(config);
-  assert.match(config, /\[template_provider_type\.BitcoinCoreIpc\]\nversion = 31/);
-});
-
 test('jdc in solo mode omits user_identity entirely', () => {
-  const config = generateJdcConfig(BASE_DATA_31_SOLO);
+  const config = generateJdcConfig(BASE_DATA_SOLO);
 
   assert.ok(config);
   assert.doesNotMatch(config, /user_identity/);
@@ -484,7 +466,7 @@ test('jdc in solo mode omits user_identity entirely', () => {
 });
 
 test('jdc in solo mode emits upstreams before miner telemetry table', () => {
-  const config = generateJdcConfig(BASE_DATA_31_SOLO);
+  const config = generateJdcConfig(BASE_DATA_SOLO);
 
   assert.ok(config);
 
@@ -530,7 +512,7 @@ test('no-jd mode: translator emits fallback upstreams after the primary pool', (
 
 test('jdc config emits fallback upstreams after the primary pool', () => {
   const config = generateJdcConfig({
-    ...BASE_DATA_30,
+    ...BASE_DATA,
     fallbackPools: [
       {
         name: 'Fallback Pool',

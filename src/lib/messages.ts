@@ -17,10 +17,6 @@ export const BITCOIN_MESSAGES = {
   detectedHeading: 'Bitcoin Core detected',
   connectionHeading: 'Bitcoin Core Connection',
   connectionPrompt: 'Tell us how to connect to your running Bitcoin node',
-  versionLabel: 'Bitcoin Core Version',
   socketCheckUnanswered: 'SV2 UI did not answer while checking this socket. Try again in a moment.',
-  versionChecking: "Reading your node's Bitcoin Core version...",
-  versionNodeStarting: 'Bitcoin Core is still starting. This will continue by itself once it is ready.',
-  bitcoinSetupNotice: 'Check the connection to your Bitcoin Core node below. SV2 UI reads its version from the node, so there is nothing to select.',
   windowsOmitted: 'Windows is intentionally omitted here because Bitcoin Core IPC support is still in progress.',
 } as const;

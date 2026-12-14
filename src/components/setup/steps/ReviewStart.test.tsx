@@ -11,7 +11,7 @@ const data: SetupData = {
   miningMode: 'pool',
   mode: 'jd',
   pool: { name: 'Primary pool', address: 'primary.example.com', port: 3333, authority_public_key: 'primary-key', user_identity: 'primary-account' },
-  bitcoin: { core_version: '30', network: 'mainnet', os: 'linux', customDataDir: '', socket_path: '/home/user/.bitcoin/node.sock' },
+  bitcoin: { network: 'mainnet', os: 'linux', customDataDir: '', socket_path: '/home/user/.bitcoin/node.sock' },
   jdc: { coinbase_reward_address: 'bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq', jdc_signature: 'sv2' },
   translator: { enable_vardiff: true, aggregate_channels: false, min_hashrate: 100_000_000_000_000, shares_per_minute: 6, downstream_extranonce2_size: 4 },
 };

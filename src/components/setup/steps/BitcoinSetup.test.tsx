@@ -10,7 +10,7 @@ import { initialSetupData, type SetupData } from '../types';
 const data: SetupData = {
   ...initialSetupData,
   mode: 'jd',
-  bitcoin: { core_version: '31', network: 'mainnet', os: 'umbrel', customDataDir: '', socket_path: '~/.bitcoin/node.sock' },
+  bitcoin: { network: 'mainnet', os: 'umbrel', customDataDir: '', socket_path: '~/.bitcoin/node.sock' },
 };
 
 const mainnetNode: BitcoinRpcDiscoveryResult = {
@@ -39,13 +39,7 @@ function render() {
   );
 }
 
-test('the Bitcoin step does not ask for a version, because the node is what counts', () => {
-  const html = render();
-  assert.doesNotMatch(html, /<select/);
-  assert.doesNotMatch(html, /Select a supported version/);
-});
-
-test('Continue waits for the node, even with a version saved before', () => {
+test('Continue waits for the socket check', () => {
   assert.match(render(), /<button[^>]*disabled=""[^>]*>Continue<\/button>/);
 });
 

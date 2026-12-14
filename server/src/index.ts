@@ -371,6 +371,11 @@ app.post('/api/auth/setup-password', (req, res) => runPasswordSetup(async () => 
       recoveryKey: await hashPassword(recoveryKey),
     });
 
+    // Removing credential.json reopens first-run setup while the server keeps
+    // running, so sessions issued under the deleted credential may still be in
+    // memory. End them all before issuing the one session setup returns.
+    sessions.destroyAll();
+
     const token = sessions.create();
     res.setHeader('Set-Cookie', buildSessionCookie(token, isSecureRequest(req)));
     // The recovery key is returned exactly once; the operator must save it.

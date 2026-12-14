@@ -161,7 +161,8 @@ export async function getLogDiagnostics(
   mode: SetupMode | null,
   configured: boolean,
   readLogs: LogProvider = readContainerLogs,
-  tail: number = RECENT_LOG_TAIL
+  tail: number = RECENT_LOG_TAIL,
+  isStackChanging: () => boolean = () => true
 ): Promise<LogDiagnosticsResponse> {
   const streams = getLogStreams(mode);
 
@@ -176,12 +177,17 @@ export async function getLogDiagnostics(
     };
   }
 
+  const changingBeforeRead = isStackChanging();
   const { lines, missingContainers } = await readCollatedLogSnapshot(mode, readLogs, tail);
   // A container missing while the rest of the stack is readable is the
   // remove/create window of a restart: some logs are simply not there to
-  // read. Every container missing means the stack itself is down, which is
+  // read. That window only exists while the stack is being changed. With no
+  // change under way the missing container is not about to appear, as when
+  // JDC stops before the Translator is started, and what was read is all
+  // there is. Every container missing means the stack itself is down, which is
   // complete knowledge, not partial.
   const partial =
+    (changingBeforeRead || isStackChanging()) &&
     missingContainers.length > 0 && missingContainers.length < getStreamContainers(mode).length;
 
   return {

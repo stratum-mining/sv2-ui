@@ -47,7 +47,6 @@ const RANGE_DESCRIPTIONS: Record<TimeRange, string> = {
   '15m': 'Last 15 minutes · sampled every 5 seconds',
   '1h': 'Last hour · sampled every 5 seconds',
 };
-const BITCOIN_CORE_VERSION_MISMATCH_CODE = 'jdc-bitcoin-core-unsupported-mining-interface';
 const BITCOIN_CORE_DISCONNECTED_CODE = 'jdc-bitcoin-core-disconnected';
 const SETUP_TARGET_STEP_STORAGE_KEY = 'sv2-ui-setup-target-step';
 const SETUP_REVIEW_STORAGE_KEY = 'sv2-ui-setup-review';
@@ -795,9 +794,7 @@ export function UnifiedDashboard() {
 
       {/* log-derived Diagnostic Banners */}
       {diagnostics.map((diagnostic) => {
-        const showBitcoinSetupButton =
-          diagnostic.code === BITCOIN_CORE_VERSION_MISMATCH_CODE ||
-          diagnostic.code === BITCOIN_CORE_DISCONNECTED_CODE;
+        const showBitcoinSetupButton = diagnostic.code === BITCOIN_CORE_DISCONNECTED_CODE;
 
         return (
           <Alert

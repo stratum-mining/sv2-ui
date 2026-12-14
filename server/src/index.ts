@@ -915,7 +915,14 @@ app.put('/api/config', async (req, res) => {
 app.get('/api/logs/diagnostics', async (_req, res) => {
   try {
     const state = await loadState();
-    const response = await getLogDiagnostics(state.mode, state.configured);
+    // Containers are removed and created only inside a stack operation.
+    const response = await getLogDiagnostics(
+      state.mode,
+      state.configured,
+      undefined,
+      undefined,
+      () => stackBusyReason !== null,
+    );
     res.json(response);
   } catch (error) {
     console.error('Log diagnostics error:', error);

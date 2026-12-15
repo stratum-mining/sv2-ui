@@ -364,3 +364,51 @@ test('first-password setup succeeds for exactly one of several concurrent reques
     await rm(configDir, { recursive: true, force: true });
   }
 });
+
+test('first-password setup after deleting the credential ends earlier sessions', async () => {
+  const { base, configDir, stop } = await startServer();
+  const post = (route: string, body: Record<string, unknown>, cookie = '') =>
+    fetch(`${base}${route}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      body: JSON.stringify(body),
+    });
+  const sessionCookie = (response: Response) => response.headers.getSetCookie()[0].split(';')[0];
+  const authState = async (cookie: string) =>
+    ((await (await fetch(`${base}/api/auth/state`, { headers: { Cookie: cookie } })).json()) as {
+      authenticated: boolean;
+    }).authenticated;
+  const protectedStatus = (cookie: string) =>
+    fetch(`${base}/api/env`, { headers: { Cookie: cookie } }).then((response) => response.status);
+
+  try {
+    const setup = await post('/api/auth/setup-password', { password: 'sup3rsecret' });
+    assert.equal(setup.status, 200);
+    const oldCookie = sessionCookie(setup);
+    assert.equal(await authState(oldCookie), true);
+    assert.equal(await protectedStatus(oldCookie), 200);
+
+    // The documented path for a lost recovery key removes the credential file
+    // and re-enrolls through first-run setup without restarting the server.
+    await rm(path.join(configDir, 'credential.json'));
+    const reenrolled = await post('/api/auth/setup-password', { password: 'n3wpassword!' });
+    assert.equal(reenrolled.status, 200);
+    const newCookie = sessionCookie(reenrolled);
+
+    assert.equal(await authState(oldCookie), false);
+    assert.equal(await protectedStatus(oldCookie), 401);
+    assert.equal(await authState(newCookie), true);
+    assert.equal(await protectedStatus(newCookie), 200);
+
+    // The route is public: a refused setup must leave sessions alone, or any
+    // client could log the operator out.
+    assert.equal((await post('/api/auth/setup-password', { password: 'an0therpassword' })).status, 409);
+    assert.equal(await authState(newCookie), true);
+
+    assert.equal((await post('/api/auth/login', { password: 'sup3rsecret' })).status, 401);
+    assert.equal((await post('/api/auth/login', { password: 'n3wpassword!' })).status, 200);
+  } finally {
+    stop();
+    await rm(configDir, { recursive: true, force: true });
+  }
+});

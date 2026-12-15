@@ -168,6 +168,7 @@ const RATE_WINDOW_MS = 15 * 60 * 1000;
 
 const loginAttempts = new AttemptLimiter(RATE_MAX_FAILURES, RATE_WINDOW_MS);
 const recoverAttempts = new AttemptLimiter(RATE_MAX_FAILURES, RATE_WINDOW_MS);
+const resetAttempts = new AttemptLimiter(RATE_MAX_FAILURES, RATE_WINDOW_MS);
 
 /**
  * Takes an attempt from the budget, or answers 429 and returns null when it
@@ -1271,14 +1272,48 @@ app.post('/api/restart', async (_req, res) => {
 });
 
 /**
- * POST /api/reset - Reset configuration (stop containers and delete config)
+ * POST /api/reset - Reset configuration (stop containers and delete config).
+ *
+ * Reset deletes the administrator credential, after which first-run setup
+ * accepts a new password from anyone. A session alone must therefore not
+ * authorize it: when a credential exists the caller has to supply the current
+ * password or the recovery key. Both are checked against one bounded attempt
+ * budget so a session cannot be used to grind the password through this route.
  */
-app.post('/api/reset', async (_req, res) => {
+app.post('/api/reset', async (req, res) => {
+  const giveAttemptBack = admitOrReject(resetAttempts, res);
+  if (!giveAttemptBack) return;
+
   if (!beginStackOperation('manual')) {
+    giveAttemptBack();
     return res.status(409).json(stackBusyResponse());
   }
 
   try {
+    const credential = await loadCredential(CREDENTIAL_FILE);
+    // With no credential there is no owner secret to check, and first-run setup
+    // already accepts a password from anyone who can reach the UI.
+    if (credential) {
+      const body = isJsonObject(req.body) ? req.body : {};
+      const currentPassword = typeof body.currentPassword === 'string' && body.currentPassword.length > 0
+        ? body.currentPassword
+        : undefined;
+      const recoveryKey = typeof body.recoveryKey === 'string' && body.recoveryKey.length > 0
+        ? body.recoveryKey
+        : undefined;
+      if (currentPassword === undefined && recoveryKey === undefined) {
+        giveAttemptBack();
+        return res.status(400).json({ error: 'A current password or recovery key is required.' });
+      }
+      const authorized = currentPassword !== undefined
+        ? await verifyPassword(currentPassword, credential)
+        : recoveryKey !== undefined && await verifyRecoveryKey(recoveryKey, credential);
+      if (!authorized) {
+        return res.status(401).json({ error: 'Current password or recovery key is incorrect.' });
+      }
+    }
+    giveAttemptBack();
+
     // Stop containers first
     await stopStack();
     // Reset is the explicit recovery action, including for unreadable setup.
@@ -1297,6 +1332,10 @@ app.post('/api/reset', async (_req, res) => {
 
     res.json({ success: true });
   } catch (error) {
+    giveAttemptBack();
+    if (error instanceof CredentialError) {
+      return res.status(500).json({ success: false, error: 'Stored credential could not be read.' });
+    }
     console.error('Reset error:', error);
     res.status(500).json({ success: false, error: error instanceof Error ? error.message : 'Failed to reset configuration' });
   } finally {

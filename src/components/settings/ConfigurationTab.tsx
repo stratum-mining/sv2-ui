@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import { StatusDot } from '@/components/ui/status-dot';
 import { ConfigurationEditor } from './ConfigurationEditor';
+import { ResetConfigurationDialog } from './ResetConfigurationDialog';
 const SETUP_TARGET_STEP_STORAGE_KEY = 'sv2-ui-setup-target-step';
 
 /**
@@ -55,6 +56,7 @@ export function ConfigurationTab() {
   } = useControlApi();
 
   const [saveSuccess, setSaveSuccess] = useState(false);
+  const [isResetDialogOpen, setIsResetDialogOpen] = useState(false);
 
   useEffect(() => {
     if (isOrchestrated && isConfigured) {
@@ -90,18 +92,9 @@ export function ConfigurationTab() {
     }
   };
 
-  const handleReset = async () => {
-    if (confirm('Delete configuration and stop all services? This cannot be undone.')) {
-      try {
-        const response = await fetch('/api/reset', { method: 'POST' });
-        if (response.ok) {
-          clearDashboardClientState(queryClient);
-          window.location.href = '/setup';
-        }
-      } catch (error) {
-        console.error('Reset failed:', error);
-      }
-    }
+  const handleResetSuccess = () => {
+    clearDashboardClientState(queryClient);
+    window.location.href = '/setup';
   };
 
   const handleOpenBitcoinSetup = () => {
@@ -307,7 +300,11 @@ export function ConfigurationTab() {
               <Button variant="outline" onClick={handleReconfigure} className="flex-1 sm:flex-none">
                 Reconfigure
               </Button>
-              <Button variant="outline" onClick={handleReset} className="flex-1 sm:flex-none">
+              <Button
+                variant="outline"
+                onClick={() => setIsResetDialogOpen(true)}
+                className="flex-1 sm:flex-none"
+              >
                 <Trash2 className="mr-2 h-4 w-4" />
                 Reset
               </Button>
@@ -327,6 +324,16 @@ export function ConfigurationTab() {
           />
         </CardContent>
       </Card>
+
+      {isResetDialogOpen && (
+        <ResetConfigurationDialog
+          title="Reset configuration?"
+          description="This deletes the saved setup, the generated service files, your password and recovery key, and the Telegram pairing. All services stop and the app returns to first-run setup. This cannot be undone."
+          confirmLabel="Reset configuration"
+          onClose={() => setIsResetDialogOpen(false)}
+          onReset={handleResetSuccess}
+        />
+      )}
     </div>
   );
 }

@@ -13,7 +13,6 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import {
   getMinerTelemetryCidrError,
-  isSupportedBitcoinCoreVersion,
   isTomlSafeOptionalString,
   isValidBitcoinAddress,
   isValidBitcoinNetwork,
@@ -79,10 +78,6 @@ export function getSetupValidationError(data: SetupData): string | null {
     const { bitcoin: bitcoinConfig, jdc } = data;
     if (!jdc || !bitcoinConfig) {
       return BITCOIN_ERROR_MESSAGES.jdConfig;
-    }
-
-    if (!isSupportedBitcoinCoreVersion(bitcoinConfig.core_version)) {
-      return BITCOIN_ERROR_MESSAGES.selectVersion;
     }
 
     if (!isValidBitcoinNetwork(bitcoinConfig.network)) {

@@ -19,18 +19,11 @@ export interface PoolConfig {
 }
 
 export interface BitcoinConfig {
-  core_version: BitcoinCoreVersion | null;
   network: BitcoinNetwork;
   os: OperatingSystem;
   customDataDir: string;
   socket_path: string;
 }
-
-/** What the setup wizard learns from POST /api/validate/bitcoin-version. */
-export type BitcoinCoreVersionCheckResponse =
-  | { status: 'ready'; version: BitcoinCoreVersion }
-  | { status: 'starting' }
-  | { status: 'failed'; title: string; message: string };
 
 export interface JdcConfig {
   jdc_signature: string;

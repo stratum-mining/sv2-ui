@@ -74,6 +74,30 @@ test('skips missing containers while collecting diagnostics', async () => {
   assert.equal(response.partial, true);
 });
 
+test('reports a JDC that stopped before the Translator was started, once the start is over', async () => {
+  // As JDC logs a node that refuses the version request: it stops within a
+  // second, so the start gives up before it creates the Translator.
+  const jdcLine: ContainerLogLine = {
+    ...SAMPLE_JDC_LINE,
+    message:
+      'ERROR jd_client_sv2::template_receiver::bitcoin_core: Failed to create BitcoinCoreToSv2: VersionDetection { details: "Failed: getnetworkinfo did not tell the version (does -rpcwhitelist allow it to the empty user name?): null" }',
+  };
+  const readLogs = async (container: LogContainerRole) => {
+    if (container === 'translator') {
+      throw createMissingContainerError('sv2-translator');
+    }
+
+    return [jdcLine];
+  };
+
+  const during = await getLogDiagnostics('jd', true, readLogs, undefined, () => true);
+  const after = await getLogDiagnostics('jd', true, readLogs, undefined, () => false);
+
+  assert.equal(during.partial, true);
+  assert.equal(after.partial, false);
+  assert.deepEqual(after.diagnostics.map(({ code }) => code), ['jdc-bitcoin-core-version-refused']);
+});
+
 test('does not report a fully stopped stack as partial', async () => {
   const response = await getLogDiagnostics(
     'no-jd',

@@ -16,7 +16,6 @@ const BASE_SETUP_DATA: SetupData = {
   },
   fallbackPools: [],
   bitcoin: {
-    core_version: '31',
     network: 'testnet4',
     os: 'linux',
     customDataDir: '',
@@ -47,24 +46,12 @@ test('no-JD setup selects the no-JD Translator image without Bitcoin Core', () =
   assert.equal(selection.translator, SV2_APP_IMAGES.translatorNoJd);
 });
 
-test('JD setup selects the current JD image set without Bitcoin Core image branching', () => {
-  const bitcoinCore30 = getImageSelectionForSetup({
-    ...BASE_SETUP_DATA,
-    bitcoin: {
-      ...BASE_SETUP_DATA.bitcoin!,
-      core_version: '30',
-    },
-  });
+test('JD setup selects the JD image set', () => {
+  const selection = getImageSelectionForSetup(BASE_SETUP_DATA);
 
-  assert.equal(bitcoinCore30.mode, 'jd');
-  assert.equal(bitcoinCore30.jdc, SV2_APP_IMAGES.jd.jdc);
-  assert.equal(bitcoinCore30.translator, SV2_APP_IMAGES.jd.translator);
-
-  const bitcoinCore31 = getImageSelectionForSetup(BASE_SETUP_DATA);
-
-  assert.equal(bitcoinCore31.mode, 'jd');
-  assert.equal(bitcoinCore31.jdc, SV2_APP_IMAGES.jd.jdc);
-  assert.equal(bitcoinCore31.translator, SV2_APP_IMAGES.jd.translator);
+  assert.equal(selection.mode, 'jd');
+  assert.equal(selection.jdc, SV2_APP_IMAGES.jd.jdc);
+  assert.equal(selection.translator, SV2_APP_IMAGES.jd.translator);
 });
 
 test('getImageTag reads the tag of a pinned release image without its digest', () => {

@@ -96,14 +96,12 @@ export function BitcoinPrereqStep({ data, updateData, onNext, discoveredNodes, i
     connectionPrefillAppliedRef.current = true;
 
     const pNode = discoveredNodes.find(n => n.network === 'mainnet') ?? discoveredNodes[0];
-    const dCoreVersion = pNode ? rpcVersionToCoreVersion(pNode.version) : null;
 
     if (hostOs) {
       const mapped = mapHostOsToOperatingSystem(hostOs);
       if (mapped) {
         updateData({
           bitcoin: {
-            core_version: null,
             os: mapped,
             network: pNode?.network ?? 'mainnet',
             customDataDir: '',
@@ -117,7 +115,6 @@ export function BitcoinPrereqStep({ data, updateData, onNext, discoveredNodes, i
     if (!data.bitcoin?.os && pNode) {
       updateData({
         bitcoin: {
-          core_version: dCoreVersion ?? null,
           os: inferOsFromDataDir(pNode.dataDir),
           network: pNode.network,
           customDataDir: '',
@@ -170,7 +167,6 @@ export function BitcoinPrereqStep({ data, updateData, onNext, discoveredNodes, i
         if (data?.valid === true) {
           updateData({
             bitcoin: {
-              core_version: version,
               os,
               network: node.network,
               customDataDir: '',
@@ -241,7 +237,6 @@ export function BitcoinPrereqStep({ data, updateData, onNext, discoveredNodes, i
       updateData({
         bitcoin: {
           ...(data.bitcoin ?? {}),
-          core_version: data.bitcoin?.core_version ?? null,
           os: manualOs,
           network: selectedNetwork,
           customDataDir: data.bitcoin?.customDataDir ?? '',

@@ -418,7 +418,7 @@ export async function probeBitcoinSocketWithDocker(
   }
 }
 
-export async function probeBitcoinRpcWithDocker(
+async function probeBitcoinRpcWithDocker(
   dataDir: string,
   network: BitcoinNetwork,
 ): Promise<BitcoinRpcValidationResult> {
@@ -1172,8 +1172,8 @@ async function removeContainer(name: string): Promise<void> {
     console.log(`Removed container ${name}`);
   } catch (error) {
     // Only a missing container means there is nothing left to stop. Any other
-    // failure can leave it running, and a caller that believes a JDC stopped
-    // may leave it mining on a Bitcoin Core version that loses its blocks.
+    // failure can leave it running on the configuration it was started with,
+    // so the caller must not go on as if it had stopped.
     if (!isMissingContainerError(error)) throw error;
   }
 }

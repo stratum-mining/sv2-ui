@@ -27,7 +27,6 @@ const JD_DATA: SetupData = {
   },
   fallbackPools: [],
   bitcoin: {
-    core_version: '30',
     network: 'mainnet',
     os: 'linux',
     customDataDir: '',
@@ -46,32 +45,33 @@ const JD_DATA: SetupData = {
   },
 };
 
-test('reconciles a legacy JDC config with the required Bitcoin Core IPC version', async () => {
+test('reconciles a JDC config that an earlier release wrote with a Bitcoin Core version', async () => {
   const configDir = await mkdtemp(path.join(os.tmpdir(), 'sv2-ui-config-'));
   try {
     await writeFile(
       path.join(configDir, 'jdc.toml'),
-      '[template_provider_type.BitcoinCoreIpc]\nnetwork = "mainnet"\n',
+      '[template_provider_type.BitcoinCoreIpc]\nversion = 31\nnetwork = "mainnet"\n',
     );
 
     const changed = await reconcileServiceConfigs(JD_DATA, configDir);
     const jdcConfig = await readFile(path.join(configDir, 'jdc.toml'), 'utf8');
 
     assert.deepEqual(changed.sort(), ['jdc.toml', 'translator.toml']);
-    assert.match(jdcConfig, /\[template_provider_type\.BitcoinCoreIpc\]\nversion = 30/);
+    assert.match(jdcConfig, /\[template_provider_type\.BitcoinCoreIpc\]\nnetwork = "mainnet"/);
   } finally {
     await rm(configDir, { recursive: true, force: true });
   }
 });
 
-test('setup accepts Bitcoin Core 32 and still rejects an unsupported version', () => {
-  const withVersion = (coreVersion: string) => ({
+test('a setup saved with a Bitcoin Core version stays ready, whatever the version', () => {
+  // JDC reads the version from the node, so the saved one is never looked at.
+  const savedWithVersion = {
     ...JD_DATA,
-    bitcoin: { ...JD_DATA.bitcoin!, core_version: coreVersion },
-  }) as SetupData;
+    bitcoin: { ...JD_DATA.bitcoin!, core_version: '33' },
+  } as SetupData;
 
-  assert.equal(getSetupValidationError(withVersion('32')), null);
-  assert.notEqual(getSetupValidationError(withVersion('33')), null);
+  assert.equal(getSetupValidationError(savedWithVersion), null);
+  assert.equal(prepareServiceConfig(savedWithVersion).kind, 'ready');
 });
 
 test('does not rewrite generated config files that already match', async () => {
@@ -131,16 +131,16 @@ test('leaves a deliberately restrictive managed file mode alone', async () => {
   }
 });
 
-test('asks the user for a generic setup review when a legacy JD setup cannot render', () => {
-  const legacyData = {
+test('asks the user for a generic setup review when a saved JD setup cannot render', () => {
+  const noSocketPath = {
     ...JD_DATA,
     bitcoin: {
       ...JD_DATA.bitcoin!,
-      core_version: null,
+      socket_path: '',
     },
   };
 
-  const prepared = prepareServiceConfig(legacyData);
+  const prepared = prepareServiceConfig(noSocketPath);
 
   assert.equal(prepared.kind, 'needs-setup-review');
   if (prepared.kind !== 'needs-setup-review') assert.fail('Expected setup review');

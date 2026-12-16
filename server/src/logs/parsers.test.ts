@@ -5,7 +5,8 @@ import {
   unknownUserParser,
   jdcBitcoinCoreDisconnectedParser,
   jdcBitcoinCoreInitialBlockDownloadParser,
-  jdcBitcoinCoreUnsupportedMiningInterfaceParser,
+  jdcBitcoinCoreUnsupportedVersionParser,
+  jdcBitcoinCoreVersionRefusedParser,
   jdcBlockSubmissionFailedParser,
   evaluateDiagnosisPolicy,
   getAutoRetryPolicy,
@@ -26,6 +27,17 @@ function createLogLine(
     raw: `2026-04-17T18:30:43.174887Z ERROR ${message}`,
   };
 }
+
+// What JDC logs when it cannot work out the version of the node it connects to.
+// The last two were captured from a JDC built from sv2-apps 008ab51 against
+// Bitcoin Core 32.1; the first is how the same error type prints for a node
+// newer than any JDC supports.
+const UNSUPPORTED_VERSION =
+  'ERROR jd_client_sv2::template_receiver::bitcoin_core: Failed to create BitcoinCoreToSv2: UnsupportedVersion { major: 33 }';
+const VERSION_REFUSED =
+  'ERROR jd_client_sv2::template_receiver::bitcoin_core: Failed to create BitcoinCoreToSv2: VersionDetection { details: "Failed: getnetworkinfo did not tell the version (does -rpcwhitelist allow it to the empty user name?): null" }';
+const VERSION_DETECTION_DISCONNECTED =
+  'ERROR jd_client_sv2::template_receiver::bitcoin_core: Failed to create BitcoinCoreToSv2: VersionDetection { details: "Disconnected: Bitcoin Core closed the connection" }';
 
 const SAMPLE_TRANSLATOR_LINE = (message: string): ContainerLogLine => ({
   container: 'translator',
@@ -121,7 +133,7 @@ test('jdcBitcoinCoreDisconnectedParser matches CannotConnectToUnixSocket', () =>
   const lines = [
     createLogLine(
       'jdc',
-      'jd_client_sv2::template_receiver::bitcoin_core: Failed to create BitcoinCoreToSv2: Initialization { version: V31X, protocol: TDP, details: "CannotConnectToUnixSocket(\\"/root/.bitcoin/node.sock\\", \\"No such file or directory (os error 2)\\")" }'
+      'jd_client_sv2::template_receiver::bitcoin_core: Failed to create BitcoinCoreToSv2: CannotConnectToUnixSocket("/root/.bitcoin/node.sock", "Connection refused (os error 111)")'
     ),
   ];
 
@@ -130,6 +142,12 @@ test('jdcBitcoinCoreDisconnectedParser matches CannotConnectToUnixSocket', () =>
   assert.ok(result !== null);
   assert.equal(result?.code, 'jdc-bitcoin-core-disconnected');
   assert.equal(result?.severity, 'error');
+});
+
+test('jdcBitcoinCoreDisconnectedParser matches a node that goes away while JDC asks for its version', () => {
+  const result = jdcBitcoinCoreDisconnectedParser([createLogLine('jdc', VERSION_DETECTION_DISCONNECTED)]);
+
+  assert.equal(result?.code, 'jdc-bitcoin-core-disconnected');
 });
 
 test('jdcBitcoinCoreDisconnectedParser returns null when no match', () => {
@@ -334,82 +352,60 @@ test('a failed block submission does not pause auto-start', () => {
   assert.equal(getAutoRetryPolicy('jdc-block-submission-failed'), 'retry');
 });
 
-test('jdcBitcoinCoreUnsupportedMiningInterfaceParser matches old mining interface error', () => {
-  const lines = [
-    createLogLine(
-      'jdc',
-      'jd_client_sv2::template_receiver::bitcoin_core: Failed to create BitcoinCoreToSv2: Initialization { version: V30X, protocol: TDP, details: "CapnpError(Error { kind: Failed, extra: \\"remote exception: std::exception: Old mining interface (@2) not supported. Please update your client!\\" })" }'
-    ),
-  ];
+test('jdcBitcoinCoreUnsupportedVersionParser names the version JDC found on the node', () => {
+  const result = jdcBitcoinCoreUnsupportedVersionParser([createLogLine('jdc', UNSUPPORTED_VERSION)]);
 
-  const result = jdcBitcoinCoreUnsupportedMiningInterfaceParser(lines);
-
-  assert.ok(result !== null);
-  assert.equal(result?.code, 'jdc-bitcoin-core-unsupported-mining-interface');
+  assert.equal(result?.code, 'jdc-bitcoin-core-unsupported-version');
   assert.equal(result?.severity, 'error');
-  assert.equal(result?.title, 'Bitcoin Core version does not match');
+  assert.equal(
+    result?.message,
+    'Your node runs Bitcoin Core 33.x, and this version of SV2 UI supports 30.x, 31.x, or 32.x.',
+  );
   assert.deepEqual(result?.containers, ['jdc']);
   assert.equal(result?.evidence.length, 1);
-  assert.equal(result?.recommendation, 'Open Bitcoin setup, which reads the version from your node, and start mining again.');
 });
 
-test('jdcBitcoinCoreUnsupportedMiningInterfaceParser matches old mining interface error in shorter log lines', () => {
-  const lines = [
-    createLogLine(
-      'jdc',
-      'ERROR bitcoin_core_sv2: remote exception: std::exception: Old mining interface (@0xabc123) not supported. Please update your client!'
-    ),
-  ];
+test('jdcBitcoinCoreVersionRefusedParser matches a node that does not answer getnetworkinfo', () => {
+  const result = jdcBitcoinCoreVersionRefusedParser([createLogLine('jdc', VERSION_REFUSED)]);
 
-  const result = jdcBitcoinCoreUnsupportedMiningInterfaceParser(lines);
-
-  assert.ok(result !== null);
-  assert.equal(result?.code, 'jdc-bitcoin-core-unsupported-mining-interface');
-  assert.equal(result?.evidence.length, 1);
-});
-
-test('jdcBitcoinCoreUnsupportedMiningInterfaceParser matches unimplemented Bitcoin Core IPC method', () => {
-  const lines = [
-    createLogLine(
-      'jdc',
-      'ERROR jd_client_sv2::template_receiver::bitcoin_core: Failed to create BitcoinCoreToSv2: Initialization { version: V31X, protocol: TDP, details: "CapnpError(Error { kind: Unimplemented, extra: \\"remote exception: Method not implemented.; interfaceName = capnp/init.capnp:Init; typeId = 9815814193794562661; methodId = 3\\" })" }'
-    ),
-  ];
-
-  const result = jdcBitcoinCoreUnsupportedMiningInterfaceParser(lines);
-
-  assert.ok(result !== null);
-  assert.equal(result?.code, 'jdc-bitcoin-core-unsupported-mining-interface');
+  assert.equal(result?.code, 'jdc-bitcoin-core-version-refused');
   assert.equal(result?.severity, 'error');
+  assert.match(result?.recommendation ?? '', /rpcwhitelist=:getnetworkinfo/);
   assert.equal(result?.evidence.length, 1);
 });
 
-test('jdcBitcoinCoreUnsupportedMiningInterfaceParser returns null for wrong container', () => {
-  const lines = [
-    createLogLine(
-      'translator',
-      'Failed to create BitcoinCoreToSv2: CapnpError(Error { kind: Failed, extra: "remote exception: std::exception: Old mining interface (@2) not supported. Please update your client!" })'
-    ),
-  ];
+test('each failure of the version detection gets its own diagnostic', () => {
+  const codes = (message: string) =>
+    collectDiagnostics([createLogLine('jdc', message)], 'jd').map(({ code }) => code);
 
-  const result = jdcBitcoinCoreUnsupportedMiningInterfaceParser(lines);
-
-  assert.equal(result, null);
+  assert.deepEqual(codes(UNSUPPORTED_VERSION), ['jdc-bitcoin-core-unsupported-version']);
+  assert.deepEqual(codes(VERSION_REFUSED), ['jdc-bitcoin-core-version-refused']);
+  assert.deepEqual(codes(VERSION_DETECTION_DISCONNECTED), ['jdc-bitcoin-core-disconnected']);
+  assert.deepEqual(collectDiagnostics([createLogLine('translator', UNSUPPORTED_VERSION)], 'jd'), []);
 });
 
-test('collectDiagnostics includes Bitcoin Core version mismatch diagnostics', () => {
-  const lines = [
-    createLogLine(
-      'jdc',
-      'jd_client_sv2::template_receiver::bitcoin_core: Failed to create BitcoinCoreToSv2: Initialization { version: V30X, protocol: TDP, details: "CapnpError(Error { kind: Failed, extra: \\"remote exception: std::exception: Old mining interface (@2) not supported. Please update your client!\\" })" }'
-    ),
+test('a JDC that never reached the node is not reported as waiting for a syncing node', () => {
+  // JDC logs the hint whether or not it has connected, so every start that
+  // fails has it: before the error in solo mode, and after it with a pool,
+  // where JDC goes on to its solo fallback while it shuts down.
+  const hint = [
+    createLogLine('jdc', 'WARN jd_client_sv2::channel_manager: Waiting for initial template and prevhash from Template Provider...'),
+    createLogLine('jdc', 'WARN jd_client_sv2::channel_manager: Is the Bitcoin node undergoing IBD?'),
+  ];
+  const failure = [
+    createLogLine('jdc', VERSION_REFUSED),
+    createLogLine('jdc', 'INFO jd_client_sv2::jdc_runtime: Shutdown requested while connecting to an upstream'),
+    createLogLine('jdc', 'ERROR jd_client_sv2::jdc_runtime: Failed to initialize upstream: CouldNotInitiateSystem'),
+    createLogLine('jdc', 'INFO jd_client_sv2::jdc_runtime: Upstream initialization failed; falling back to solo mining mode'),
   ];
 
-  const diagnostics = collectDiagnostics(lines);
-
-  assert.equal(diagnostics.length, 1);
-  assert.equal(diagnostics[0]?.code, 'jdc-bitcoin-core-unsupported-mining-interface');
-  assert.equal(diagnostics[0]?.message, 'JDC is set up for a different Bitcoin Core version than the node that is running.');
+  for (const lines of [[...hint, ...failure], [...failure, ...hint]]) {
+    assert.equal(jdcBitcoinCoreInitialBlockDownloadParser(lines), null);
+    assert.deepEqual(
+      collectDiagnostics(lines, 'jd').map(({ code }) => code),
+      ['jdc-bitcoin-core-version-refused'],
+    );
+  }
 });
 
 test('collectDiagnostics includes Bitcoin Core IBD diagnostics', () => {
@@ -599,13 +595,15 @@ test('invalidCertificateParser: returns evidence with line data', () => {
 
 test('getAutoRetryPolicy: fatal config-bound scenarios never auto-restart', () => {
   assert.equal(getAutoRetryPolicy('unknown-user'), 'never');
-  assert.equal(getAutoRetryPolicy('jdc-bitcoin-core-unsupported-mining-interface'), 'never');
 });
 
 test('getAutoRetryPolicy: scenarios that may clear on their own retry', () => {
   assert.equal(getAutoRetryPolicy('jdc-bitcoin-core-disconnected'), 'retry');
   assert.equal(getAutoRetryPolicy('invalid-certificate'), 'retry');
   assert.equal(getAutoRetryPolicy('jdc-bitcoin-core-initial-block-download'), 'retry');
+  // Fixed on the node, which nothing in sv2-ui follows with a restart.
+  assert.equal(getAutoRetryPolicy('jdc-bitcoin-core-unsupported-version'), 'retry');
+  assert.equal(getAutoRetryPolicy('jdc-bitcoin-core-version-refused'), 'retry');
   // A downstream miner connecting is what clears this no-JD-only failure.
   assert.equal(getAutoRetryPolicy('upstream-closed-before-channel'), 'retry');
 });

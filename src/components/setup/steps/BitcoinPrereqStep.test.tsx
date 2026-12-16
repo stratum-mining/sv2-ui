@@ -10,7 +10,6 @@ const data: SetupData = {
   ...initialSetupData,
   mode: 'jd',
   bitcoin: {
-    core_version: '31',
     network: 'mainnet',
     os: 'linux',
     customDataDir: '',

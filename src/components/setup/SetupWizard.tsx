@@ -2,7 +2,6 @@ import { useState, useCallback, useEffect, useRef } from 'react';
 import { useLocation } from 'wouter';
 import { SetupStep, SetupData, initialSetupData } from './types';
 import { shouldAggregateTranslatorChannelsForPools } from './poolRules';
-import { BITCOIN_MESSAGES } from '@/lib/messages';
 import { Alert } from '@/components/ui/alert';
 
 import { OnboardingLayout } from './OnboardingLayout';
@@ -59,7 +58,6 @@ function computeSteps(data: SetupData): SetupStep[] {
 
 const SETUP_TARGET_STEP_STORAGE_KEY = 'sv2-ui-setup-target-step';
 const SETUP_REVIEW_STORAGE_KEY = 'sv2-ui-setup-review';
-const BITCOIN_SETUP_NOTICE = BITCOIN_MESSAGES.bitcoinSetupNotice;
 
 export function SetupWizard() {
   const [, navigate] = useLocation();
@@ -71,7 +69,6 @@ export function SetupWizard() {
   // Set while a Start Mining submission may have changed the running setup.
   const [submitted, setSubmitted] = useState(false);
   const [loadingConfig, setLoadingConfig] = useState(true);
-  const [bitcoinSetupNotice, setBitcoinSetupNotice] = useState<string | null>(null);
   const { results: discoveredNodes, isLoading: isDiscovering, retry: retryDiscovery } = useBitcoinRpcDiscovery();
 
   const dataRef = useRef(data);
@@ -84,7 +81,6 @@ export function SetupWizard() {
     getCurrentConfig().then(config => {
       if (config) {
         if (clearDashboardRequested) setClearDashboardOnStart(true);
-        let nextConfig = config;
         setIsReconfiguring(true);
 
         const targetStep = window.sessionStorage.getItem(SETUP_TARGET_STEP_STORAGE_KEY) as SetupStep | null;
@@ -93,19 +89,8 @@ export function SetupWizard() {
         window.sessionStorage.removeItem(SETUP_REVIEW_STORAGE_KEY);
         setIsSetupReview(setupReviewRequested);
 
-        if (targetStep === 'bitcoin' && config.bitcoin) {
-          nextConfig = {
-            ...config,
-            bitcoin: {
-              ...config.bitcoin,
-              core_version: null,
-            },
-          };
-          setBitcoinSetupNotice(BITCOIN_SETUP_NOTICE);
-        }
-
-        setData(nextConfig);
-        dataRef.current = nextConfig;
+        setData(config);
+        dataRef.current = config;
 
         if (targetStep && computeSteps(config).includes(targetStep)) {
           setCurrentStep(targetStep);
@@ -209,8 +194,6 @@ export function SetupWizard() {
       {currentStep === 'bitcoin' && (
         <BitcoinSetup
           {...stepProps}
-          notice={bitcoinSetupNotice}
-          onDismissNotice={() => setBitcoinSetupNotice(null)}
           discoveredNodes={discoveredNodes}
         />
       )}

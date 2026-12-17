@@ -33,6 +33,7 @@ import {
 } from '@/hooks/usePersistentDashboardMetrics';
 import { shouldAggregateTranslatorChannels } from '@/components/setup/poolRules';
 import { getCurrentConfig, useControlApi } from '@/hooks/useControlApi';
+import { useAuth } from '@/hooks/useAuth';
 import { useSetupStatus } from '@/hooks/useSetupStatus';
 import { useConnectionStatus } from '@/hooks/useConnectionStatus';
 import { useLogDiagnostics } from '@/hooks/useLogDiagnostics';
@@ -104,6 +105,7 @@ function RestartMiningButton({
  */
 export function UnifiedDashboard() {
   const queryClient = useQueryClient();
+  const { credentialManagedExternally } = useAuth();
   const [searchTerm, setSearchTerm] = useState('');
   const [currentPage, setCurrentPage] = useState(1);
   const [sortKey, setSortKey] = useState<DownstreamWorkerSortKey>('connection_id');
@@ -591,8 +593,9 @@ export function UnifiedDashboard() {
       {isResetConfirmOpen && (
         <ResetConfigurationDialog
           title="Reset setup?"
-          description="This deletes the saved setup, the generated service files, your password and recovery key, and the Telegram pairing. Mining services will stop, and setup will start from the beginning."
+          description={`This deletes the saved setup, the generated service files, ${credentialManagedExternally ? '' : 'your password and recovery key, '}and the Telegram pairing. Mining services will stop, and setup will start from the beginning.`}
           confirmLabel="Reset setup"
+          credentialManagedExternally={credentialManagedExternally}
           onClose={() => setIsResetConfirmOpen(false)}
           onReset={handleResetSuccess}
         />

@@ -56,6 +56,29 @@ can reach the device's web interface.
     `rm -f /app/data/config/credential.json`
   - **Dev:** delete `data/config/credential.json` from the project root
 
+### Host-Provisioned Admin Credentials
+
+Packagers and supervisors (such as StartOS, Umbrel, Docker Compose, or systemd)
+can provision and rotate the admin password before the UI is first opened, so
+the instance is never left unclaimed:
+
+- **Password file (preferred):** set `SV2_UI_ADMIN_PASSWORD_FILE` to a file
+  containing the admin password (minimum 8 characters; a single trailing
+  newline is stripped). On startup, `sv2-ui` hashes the password into
+  `CONFIG_DIR/credential.json` (`0600`) and updates it whenever the file
+  changes on restart.
+- **Environment variable:** set `SV2_UI_ADMIN_PASSWORD` (cleared from
+  `process.env` immediately after hashing at startup). Set only one of
+  `SV2_UI_ADMIN_PASSWORD_FILE` or `SV2_UI_ADMIN_PASSWORD`; if either variable
+  is present but empty, startup fails rather than leaving the instance
+  unclaimed.
+- On an install that already has a password, the host-managed one replaces it
+  at the next start, and the recovery key stops working.
+- When either variable is used, in-app password changes and recovery keys are
+  disabled so host-managed credentials cannot drift out of sync. **Reset
+  setup** asks for the host-managed password, and leaves the credential and
+  active session in place.
+
 ### macOS (Docker Desktop)
 
 ```bash

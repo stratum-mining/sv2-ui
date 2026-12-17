@@ -7,6 +7,8 @@ type ResetConfigurationDialogProps = {
   title: string;
   description: string;
   confirmLabel: string;
+  /** The host owns the password: it survives the reset and has no recovery key. */
+  credentialManagedExternally?: boolean;
   onClose: () => void;
   onReset: () => void;
 };
@@ -22,6 +24,7 @@ export function ResetConfigurationDialog({
   title,
   description,
   confirmLabel,
+  credentialManagedExternally = false,
   onClose,
   onReset,
 }: ResetConfigurationDialogProps) {
@@ -100,14 +103,16 @@ export function ResetConfigurationDialog({
             />
           </div>
 
-          <button
-            type="button"
-            onClick={toggleMode}
-            disabled={isSubmitting}
-            className="text-xs font-medium text-muted-foreground underline underline-offset-2 hover:text-foreground disabled:opacity-50"
-          >
-            {mode === 'password' ? 'Use recovery key instead' : 'Use current password instead'}
-          </button>
+          {!credentialManagedExternally && (
+            <button
+              type="button"
+              onClick={toggleMode}
+              disabled={isSubmitting}
+              className="text-xs font-medium text-muted-foreground underline underline-offset-2 hover:text-foreground disabled:opacity-50"
+            >
+              {mode === 'password' ? 'Use recovery key instead' : 'Use current password instead'}
+            </button>
+          )}
 
           {error && (
             <p className="text-sm text-red-500" role="alert">

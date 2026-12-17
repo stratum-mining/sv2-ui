@@ -1,7 +1,7 @@
-import type { MiningMode, SetupMode, HealthStatus, PoolConfig, BitcoinConfig, JdcConfig, TranslatorConfig, SetupData } from '@sv2-ui/shared';
+import type { MiningMode, SetupMode, HealthStatus, PoolConfig, BitcoinConfig, JdcConfig, TranslatorConfig, SetupData, ServerCapabilities } from '@sv2-ui/shared';
 import type { ServiceConfigIssue } from './service-config.js';
 
-export type { PoolConfig, BitcoinConfig, JdcConfig, TranslatorConfig, SetupData };
+export type { PoolConfig, BitcoinConfig, JdcConfig, TranslatorConfig, SetupData, ServerCapabilities };
 
 export interface ContainerStatus {
   id: string;
@@ -11,6 +11,8 @@ export interface ContainerStatus {
 }
 
 export interface StatusResponse {
+  /** Features the backend can serve in its current runtime configuration. */
+  capabilities: ServerCapabilities;
   configured: boolean;
   /** Every service the configured mode needs is up. */
   running: boolean;
@@ -26,9 +28,14 @@ export interface StatusResponse {
   translatorFailing: boolean;
   /**
    * JD pool mining only: every configured pool failed, so JDC is mining solo
-   * to the solo fallback address until mining restarts.
+   * to the solo fallback address until mining restarts. Null when unknown.
    */
-  soloFallback: boolean;
+  soloFallback: boolean | null;
+  /**
+   * Whether the Translator aggregates downstream SV1 miners onto one shared
+   * upstream channel. Null when the server does not know the Translator config.
+   */
+  translatorAggregatesChannels: boolean | null;
   dockerError: string | null;
   autoStarting?: boolean;
   shouldBeRunning?: boolean;

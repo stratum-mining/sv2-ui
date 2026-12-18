@@ -476,6 +476,10 @@ const CHANNEL_OPENED_DISPLAY = 'INFO translator_sv2::sv2::channel_manager::minin
 // v0.8.0 and later log the same handler with `{:?}` (790199d0), so the
 // message's Debug impl prints braces instead.
 const CHANNEL_OPENED_DEBUG = 'INFO translator_sv2::sv2::channel_manager::mining_message_handler: Received: OpenExtendedMiningChannelSuccess { request_id: 1, channel_id: 1, target: U256(000000000001fffe000000000000000000000000000000000000000000000000), extranonce_size: 6, extranonce_prefix: B032(), group_channel_id: 0 }, user_identity: plebhash.miner1, nominal_hashrate: 10000000000000';
+// A miner's channel, and the channel tProxy holds while no miner has one, as
+// logged by the `:main` image of 2026-12-17.
+const CHANNEL_OPENED_OWNED = 'INFO translator_sv2::sv2::channel_manager::mining_message_handler: Received: OpenExtendedMiningChannelSuccessOwned { request_id: 1, channel_id: 3, target: InnerOwned { len: 32, data: 591b68c8d851575818ad6b1d5bd44a9cefae706ed651597eef6b3be655000000 }, extranonce_size: 16, extranonce_prefix: InnerOwned { len: 4, data: 0a000002 }, group_channel_id: 1 }, user_identity: tester.miner1, nominal_hashrate: 5000000';
+const OWN_CHANNEL_OPENED = "INFO translator_sv2::sv2::channel_manager::mining_message_handler: tProxy's own channel is open channel_id=2";
 const SOCKET_CLOSED = 'ERROR translator_sv2::io_task: Reader error error=SocketClosed';
 
 test('upstreamClosedBeforeChannelParser: detects a handshake closed without a channel', () => {
@@ -517,6 +521,18 @@ test('upstreamClosedBeforeChannelParser: recognizes the Debug-form channel opene
   ];
 
   assert.equal(collectDiagnostics(lines, 'no-jd').length, 0);
+});
+
+test('upstreamClosedBeforeChannelParser: recognizes the channel lines of a tProxy that opens its own channel', () => {
+  for (const opened of [CHANNEL_OPENED_OWNED, OWN_CHANNEL_OPENED]) {
+    const lines = [
+      SAMPLE_TRANSLATOR_LINE(SETUP_SUCCESS),
+      SAMPLE_TRANSLATOR_LINE(opened),
+      SAMPLE_TRANSLATOR_LINE(SOCKET_CLOSED),
+    ];
+
+    assert.equal(collectDiagnostics(lines, 'no-jd').length, 0, opened);
+  }
 });
 
 test('upstreamClosedBeforeChannelParser: ignores a close after a channel was opened', () => {

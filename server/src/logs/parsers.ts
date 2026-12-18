@@ -50,10 +50,13 @@ const INVALID_CERTIFICATE_REGEX =
 const UPSTREAM_SETUP_SUCCESS_REGEX = /Received: SetupConnectionSuccess\(/;
 
 // ...this connection then opened a mining channel, so it was productive...
-// sv2-apps v0.7.0 and earlier log this with the message's Display impl
-// (parentheses); v0.8.0 and later use Debug (braces, since 790199d0).
+// sv2-apps v0.7.0 and earlier log a miner's channel with the message's
+// Display impl (parentheses); v0.8.0 and later use Debug (braces, since
+// 790199d0), where the name of the message can end in `Owned`. A tProxy that
+// opens a channel of its own right after the setup logs that one in its own
+// words, and does so before any miner connects.
 const UPSTREAM_CHANNEL_OPENED_REGEX =
-  /Received: Open(?:Standard|Extended)MiningChannelSuccess[ ({]/;
+  /Received: Open(?:Standard|Extended)MiningChannelSuccess(?:Owned)?[ ({]|tProxy's own channel is open/;
 
 // ...or it was closed with no channel ever opened on it.
 const UPSTREAM_SOCKET_CLOSED_REGEX = /io_task: Reader error error=SocketClosed/;

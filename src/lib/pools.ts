@@ -48,6 +48,16 @@ export const POOL_MINING_NO_JD: KnownPool[] = [
     logoUrl: '/dmnd-logo.svg',
     logoScale: 1.3,
   },
+  {
+    id: 'luxor',
+    name: 'Luxor',
+    address: 'btc.global.luxor.tech',
+    port: 3336,
+    authority_public_key: '9bA1R6ivFffPEStQjve97aDYMeBbbyu4RHwzgTL56pntFzKyCpi',
+    description: 'Production SV2 pool by Luxor',
+    logoUrl: '/luxor-logo.svg',
+    logoOnDark: true,
+  },
 ];
 
 export const POOL_MINING_JD: KnownPool[] = [

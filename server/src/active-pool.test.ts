@@ -508,8 +508,9 @@ test('coalesces concurrent incremental polls into one incremental read', async (
 test('detects JDC falling back to solo mining after every upstream failed', () => {
   const result = detectActivePool(POOLS, [
     log('Trying upstream 1 of 2: pool=primary.example.com:3333, jds=primary.example.com:3334'),
+    log('Connection attempt 3/3 to pool=primary.example.com:3333, jds=primary.example.com:3334'),
     log('Trying upstream 2 of 2: pool=fallback.example.com:4444, jds=fallback.example.com:4445'),
-    log('All upstreams failed after 3 retries each'),
+    log('Connection attempt 3/3 to pool=fallback.example.com:4444, jds=fallback.example.com:4445'),
     log('Upstream initialization failed; falling back to solo mining mode'),
     log('Starting in solo mining mode'),
   ]);

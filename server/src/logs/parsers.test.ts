@@ -483,7 +483,7 @@ test('upstreamClosedBeforeChannelParser: detects a handshake closed without a ch
     SAMPLE_TRANSLATOR_LINE('INFO translator_sv2: Starting Translator Proxy...'),
     SAMPLE_TRANSLATOR_LINE(SETUP_SUCCESS),
     SAMPLE_TRANSLATOR_LINE(SOCKET_CLOSED),
-    SAMPLE_TRANSLATOR_LINE('ERROR translator_sv2::translator_runtime: All upstreams failed after 3 retries each'),
+    SAMPLE_TRANSLATOR_LINE('WARN translator_sv2::translator_runtime: No upstream is reachable; SV1 miners cannot connect until one is'),
   ];
 
   const diagnostic = collectDiagnostics(lines, 'no-jd')[0];

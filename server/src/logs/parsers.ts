@@ -364,9 +364,9 @@ function invalidCertificateParser(lines: ContainerLogLine[]): LogDiagnostic | nu
  * handshake but never opened a mining channel on it: Braiins, for one,
  * closes such a connection about 15 seconds after SetupConnectionSuccess.
  * The Translator opens the upstream channel only when a downstream SV1
- * miner sends its first message, so a stack with no SV1 miner connected
- * exhausts its upstream retries and exits — the same failure on every run,
- * and invisible in the logs unless you know to look for it.
+ * miner sends its first message, so with no SV1 miner connected it is
+ * dropped again after every reconnect, which is invisible in the logs unless
+ * you know to look for it.
  *
  * The signature in the logs is the pair itself: a setup handshake followed
  * by a reader SocketClosed, with no channel-opened success in between. A
@@ -434,7 +434,7 @@ export function upstreamClosedBeforeChannelParser(
       'The pool accepted the SV2 setup connection, then closed it before the Translator opened a mining channel.',
     recommendation:
       'Pools such as Braiins close a setup connection that does not open a channel within about 15 seconds. ' +
-      'The Translator opens its channel for downstream miners, so connect an SV1 miner and start mining again.',
+      'The Translator opens its channel for downstream miners and keeps reconnecting until one does, so connect an SV1 miner.',
     streamId: 'mining-services',
     containers: ['translator'],
     detectedAt: closedWithoutChannel.closed.timestamp,

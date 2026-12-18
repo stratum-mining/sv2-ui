@@ -1564,6 +1564,57 @@ test('the pool failover setting also controls the solo fallback alert', async (t
   assert.deepEqual(sentTexts(telegram, sentBefore), []);
 });
 
+test('leaving the solo fallback is reported once, for the pool it was on before too', async (t) => {
+  const { service, telegram } = await pairService(t);
+  const sentBefore = telegram.callsFor('sendMessage').length;
+  const onPrimary = () => snapshot({ poolName: 'Primary pool', activePoolIndex: 0, stackId: 'jdc-1' });
+
+  await service.poll(async () => onPrimary());
+  await service.poll(async () => soloSnapshot());
+  // JDC is connecting to the pool that answered: neither solo nor on a pool.
+  await service.poll(async () => snapshot({ poolName: null, activePoolIndex: null, stackId: 'jdc-1' }));
+  await service.poll(async () => onPrimary());
+  await service.poll(async () => onPrimary());
+
+  assert.deepEqual(sentTexts(telegram, sentBefore).slice(1), [
+    '🔁 Pool failover\nFrom: Solo mining (fallback)\nTo: Primary pool',
+  ]);
+});
+
+test('leaving the solo fallback for the first pool of a run is reported', async (t) => {
+  const { service, telegram } = await pairService(t);
+  const sentBefore = telegram.callsFor('sendMessage').length;
+
+  // No pool answered since the start, so there is no last known pool.
+  await service.poll(async () => soloSnapshot());
+  await service.poll(async () => snapshot({ poolName: 'Fallback pool', activePoolIndex: 1, stackId: 'jdc-1' }));
+
+  assert.deepEqual(sentTexts(telegram, sentBefore), [
+    '🔁 Pool failover\nFrom: Solo mining (fallback)\nTo: Fallback pool',
+  ]);
+});
+
+test('a pool after a restart is not reported as leaving the solo fallback', async (t) => {
+  const { service, telegram } = await pairService(t);
+  const sentBefore = telegram.callsFor('sendMessage').length;
+
+  await service.poll(async () => soloSnapshot());
+  await service.poll(async () => snapshot({ poolName: 'Primary pool', activePoolIndex: 0, stackId: 'jdc-2' }));
+
+  assert.deepEqual(sentTexts(telegram, sentBefore), []);
+});
+
+test('the pool failover setting also controls the alert for leaving the solo fallback', async (t) => {
+  const { service, telegram } = await pairService(t);
+  await service.updateSettings({ notifyOnPoolChange: false });
+  const sentBefore = telegram.callsFor('sendMessage').length;
+
+  await service.poll(async () => soloSnapshot());
+  await service.poll(async () => snapshot({ poolName: 'Primary pool', activePoolIndex: 0, stackId: 'jdc-1' }));
+
+  assert.deepEqual(sentTexts(telegram, sentBefore), []);
+});
+
 /** The check once an outage has lasted: mining is not running, on a stack that is still up. */
 function translatorAway(stackId: string | null): TelegramActivitySnapshot {
   return snapshot({
@@ -1591,6 +1642,21 @@ test('a pool change during a long Translator outage is reported once mining is b
 
   // With the start and stop alerts off, this is the only word of it.
   assert.deepEqual(sentTexts(telegram, sentBefore), ['🔁 Pool failover\nFrom: Primary pool\nTo: Fallback pool']);
+});
+
+test('leaving the solo fallback during a long Translator outage is reported once mining is back', async (t) => {
+  const { service, telegram } = await pairService(t);
+  const sentBefore = telegram.callsFor('sendMessage').length;
+  const onPrimary = () => snapshot({ poolName: 'Primary pool', activePoolIndex: 0, stackId: 'jdc-1' });
+
+  await service.poll(async () => onPrimary());
+  await service.poll(async () => soloSnapshot());
+  await service.poll(async () => translatorAway('jdc-1'));
+  await service.poll(async () => onPrimary());
+
+  assert.deepEqual(sentTexts(telegram, sentBefore).slice(1), [
+    '🔁 Pool failover\nFrom: Solo mining (fallback)\nTo: Primary pool',
+  ]);
 });
 
 test('a stack that stopped during the outage starts over', async (t) => {

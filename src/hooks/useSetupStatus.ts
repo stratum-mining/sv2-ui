@@ -14,13 +14,13 @@ export interface SetupStatus {
   capabilities?: ServerCapabilities;
   configured: boolean;
   running: boolean;
-  /** JD mode: JDC is up while the Translator is down and being restarted. */
+  /** The stack is up while the Translator is stopped or has no upstream. */
   degraded?: boolean;
   /** Seconds since the Translator went down; null unless degraded. */
   degradedForSecs?: number | null;
-  /** The Translator has stayed down for a minute while JDC was connected upstream. */
+  /** The Translator has stayed down for two minutes while its upstream was ready for it. */
   translatorFailing?: boolean;
-  /** JD pool mining: every pool failed and JDC is mining solo until restarted; null when unknown. */
+  /** JD pool mining: every pool failed and JDC is mining solo until one answers again; null when unknown. */
   soloFallback?: boolean | null;
   /** Whether the Translator aggregates SV1 channels onto one upstream channel; null when unknown. */
   translatorAggregatesChannels?: boolean | null;
@@ -132,8 +132,8 @@ export function deriveSetupStatus(
  * Returns:
  * - capabilities: server-reported feature availability
  * - isConfigured: true if setup has been completed
- * - isRunning: true if services are running
- * - isDegraded: true if JDC is running while the Translator is down
+ * - isRunning: true if services are running and the Translator has an upstream
+ * - isDegraded: true if the stack is up while the Translator is stopped or has no upstream
  * - needsSetup: true if user should be redirected to /setup
  */
 export function useSetupStatus() {

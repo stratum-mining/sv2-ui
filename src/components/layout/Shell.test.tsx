@@ -119,6 +119,22 @@ test('says SV1 is offline once the Translator keeps failing', () => {
   assert.doesNotMatch(html, /SV1 reconnecting/);
 });
 
+test('says SV1 is offline when a Translator without JDC has found no pool for two minutes', () => {
+  const queryClient = new QueryClient();
+  const html = renderToStaticMarkup(
+    <QueryClientProvider client={queryClient}>
+      <Router ssrPath="/">
+        <Shell connectionStatus="disconnected" translatorFailing>
+          <div>dashboard</div>
+        </Shell>
+      </Router>
+    </QueryClientProvider>,
+  );
+
+  assert.match(html, /Disconnected · SV1 offline/);
+  assert.match(html, /It keeps retrying/);
+});
+
 test('labels the solo fallback without a degraded note', () => {
   const queryClient = new QueryClient();
   const html = renderToStaticMarkup(
@@ -205,7 +221,7 @@ test('marks a custom fallback pool by its address', () => {
   assert.match(html, /backup\.example\.com:3333/);
 });
 
-test('keeps the fallback mark while the Translator restarts', () => {
+test('keeps the fallback mark while the Translator reconnects', () => {
   const queryClient = new QueryClient();
   const html = renderToStaticMarkup(
     <QueryClientProvider client={queryClient}>

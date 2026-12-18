@@ -10,7 +10,7 @@ export interface ConnectionStatus {
   /** 0 for the primary pool, 1+ for a fallback pool; null when unknown. */
   activePoolIndex: number | null;
   uptime: number;
-  /** The Translator has stayed down for a minute while JDC was connected upstream. */
+  /** The Translator has stayed down for two minutes while its upstream was ready for it. */
   translatorFailing: boolean;
 }
 
@@ -22,8 +22,10 @@ type ResolveConnectionStatusOptions = {
   /** Whether the backend tracks active pool / solo-fallback state. */
   hasDiagnostics: boolean;
   isRunning: boolean;
-  /** Server-side: JDC is up while the Translator is down or restarting. */
+  /** Server-side: the stack is up while the Translator is stopped or has no upstream. */
   isDegraded: boolean;
+  /** Server-side: the Translator has stayed that way for two minutes. */
+  translatorFailing?: boolean;
   /** Sovereign solo, or JDC's solo fallback: there is no pool to confirm. */
   isSoloMining: boolean;
   /** JDC fell back to solo mining after every configured pool failed. */
@@ -38,12 +40,16 @@ export function resolveConnectionStatus({
   hasDiagnostics,
   isRunning,
   isDegraded,
+  translatorFailing = false,
   isSoloMining,
   isSoloFallback = false,
   activePoolIndex,
 }: ResolveConnectionStatusOptions): ConnectionStatus['status'] {
   const hasConfirmedPool = !hasDiagnostics || isSoloMining || activePoolIndex !== null;
-  const isAwaitingPool = hasDiagnostics && (isRunning || isDegraded) && !isSoloMining && activePoolIndex === null;
+  // A Translator that has found no pool for two minutes is an outage, not a
+  // connection in progress.
+  const isAwaitingPool = hasDiagnostics && (isRunning || isDegraded) && !translatorFailing &&
+    !isSoloMining && activePoolIndex === null;
 
   if (isHealthLoading || isAwaitingPool) return 'connecting';
   if (!hasConfirmedPool) return 'disconnected';
@@ -74,7 +80,6 @@ export function useConnectionStatus(): ConnectionStatus {
     activePoolAddress,
     activePoolPort,
     activePoolAuthorityPublicKey,
-    containers,
   } = useSetupStatus();
   const { isJdMode, global: poolGlobal, isError: poolGlobalError } = usePoolData(templateMode);
 
@@ -88,13 +93,10 @@ export function useConnectionStatus(): ConnectionStatus {
   const isHealthLoading   = translatorHealthLoading || (isJdMode && jdcHealthLoading);
   const isSovereignSolo   = miningMode === 'solo' && templateMode === 'jd';
   const isSoloFallback    = soloFallback === true;
-  // When container state is reported, the status poll can see the Translator
-  // container stop before its health check fails, e.g. on the same poll that
-  // reports JDC's new pool.
-  const translatorStopped = isDegraded && containers.translator !== null &&
-    containers.translator.status !== 'healthy' && containers.translator.status !== 'starting';
-  const translatorUp      = translatorHealthy && !translatorStopped;
-  const servicesHealthy   = isJdMode ? (translatorUp && jdcHealthy) : translatorHealthy;
+  // The backend can see the Translator stop or lose its upstream before the
+  // health check here fails, e.g. on the same poll that reports JDC's new pool.
+  const translatorUp      = translatorHealthy && !isDegraded;
+  const servicesHealthy   = isJdMode ? (translatorUp && jdcHealthy) : translatorUp;
   const translatorOnlyDown = isJdMode && jdcHealthy && !translatorUp;
   const status = resolveConnectionStatus({
     isHealthLoading,
@@ -103,6 +105,7 @@ export function useConnectionStatus(): ConnectionStatus {
     hasDiagnostics: capabilities.diagnostics,
     isRunning,
     isDegraded,
+    translatorFailing,
     isSoloMining: isSovereignSolo || isSoloFallback,
     isSoloFallback,
     activePoolIndex,
@@ -126,6 +129,6 @@ export function useConnectionStatus(): ConnectionStatus {
     activePoolAuthorityPublicKey: hasUpstream ? activePoolAuthorityPublicKey : null,
     activePoolIndex: hasUpstream ? activePoolIndex : null,
     uptime:   showUptime ? (poolGlobal?.uptime_secs ?? 0) : 0,
-    translatorFailing: status === 'degraded' && translatorFailing,
+    translatorFailing: (status === 'degraded' || status === 'disconnected') && translatorFailing,
   };
 }

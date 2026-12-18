@@ -161,3 +161,30 @@ test('a Translator outage during the solo fallback still reads as degraded', () 
     activePoolIndex: null,
   }), 'degraded');
 });
+
+test('shows connecting while a Translator without JDC has just lost its pool', () => {
+  assert.equal(resolveConnectionStatus({
+    isHealthLoading: false,
+    servicesHealthy: false,
+    translatorOnlyDown: false,
+    hasDiagnostics: true,
+    isRunning: false,
+    isDegraded: true,
+    isSoloMining: false,
+    activePoolIndex: null,
+  }), 'connecting');
+});
+
+test('reports disconnected once a Translator has found no pool for two minutes', () => {
+  assert.equal(resolveConnectionStatus({
+    isHealthLoading: false,
+    servicesHealthy: false,
+    translatorOnlyDown: false,
+    hasDiagnostics: true,
+    isRunning: false,
+    isDegraded: true,
+    translatorFailing: true,
+    isSoloMining: false,
+    activePoolIndex: null,
+  }), 'disconnected');
+});

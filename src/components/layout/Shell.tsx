@@ -63,7 +63,7 @@ interface ShellProps {
   /** 0 for the primary pool, 1+ for a fallback pool. */
   activePoolIndex?: number;
   uptime?: number;
-  /** The Translator has stayed down for a minute while JDC was connected upstream. */
+  /** The Translator has stayed down for two minutes while its upstream was ready for it. */
   translatorFailing?: boolean;
   /** Whether sv2-ui manages service lifecycle (automatic Translator restarts). */
   canManageLifecycle?: boolean;
@@ -114,11 +114,13 @@ export function Shell({
     ? !canManageLifecycle
       ? 'The Translator is unreachable. SV2 firmware keeps mining through JDC; SV1 firmware cannot connect.'
       : translatorFailing
-        ? 'The Translator keeps stopping. SV2 firmware keeps mining; SV1 firmware cannot connect. Check the logs in Settings.'
-        : 'The Translator is restarting. SV2 firmware keeps mining; SV1 firmware reconnects automatically.'
-    : onFallbackPool
-      ? 'The connection to your primary pool failed, so mining switched to a fallback pool.'
-      : undefined;
+        ? 'The Translator has been offline for over two minutes. SV2 firmware keeps mining; SV1 firmware cannot connect. Check the logs in Settings.'
+        : 'The Translator is reconnecting. SV2 firmware keeps mining; SV1 firmware reconnects automatically.'
+    : connectionStatus === 'disconnected' && translatorFailing
+      ? 'The Translator has not reached a pool for over two minutes, so miners cannot connect. It keeps retrying; check the logs in Settings.'
+      : onFallbackPool
+        ? 'The connection to your primary pool failed, so mining switched to a fallback pool.'
+        : undefined;
   const statusTitle = [statusHint, customPoolEndpoint].filter(Boolean).join('\n') || undefined;
 
   // Close on route change
@@ -234,7 +236,7 @@ export function Shell({
                     </span>
                   ) : connectionStatus === 'connecting'
                     ? 'Connecting...'
-                    : 'Disconnected'}
+                    : translatorFailing ? 'Disconnected · SV1 offline' : 'Disconnected'}
                 </span>
                 <span className="hidden sm:block text-xs text-muted-foreground border-l border-border pl-2 shrink-0">
                   Uptime: {formatUptime(uptime ?? 0)}

@@ -41,13 +41,20 @@ test('a fully running stack and no-JD mode never take the Translator-only path',
   assert.equal(isOnlyTranslatorStopped(null, { translator: null, jdc: up.jdc }), false);
 });
 
-test('a restarted Translator keeps the stack degraded until recovery confirms it', () => {
-  assert.equal(isDegraded('jd', up, false), false);
-  assert.equal(isDegraded('jd', up, true), true);
+test('a stack is degraded while its Translator is stopped or not connected', () => {
+  assert.equal(isDegraded('jd', up, true), false);
+  assert.equal(isDegraded('jd', up, false), true);
   assert.equal(isDegraded('jd', { ...up, translator: null }, false), true);
 });
 
-test('a stopped JDC or no-JD mode is never degraded', () => {
-  assert.equal(isDegraded('jd', { translator: null, jdc: container('sv2-jdc', 'stopped') }, true), false);
-  assert.equal(isDegraded('no-jd', { translator: null, jdc: null }, true), false);
+test('a Translator running without an upstream degrades a no-JD stack too', () => {
+  const noJd = { translator: up.translator, jdc: null };
+  assert.equal(isDegraded('no-jd', noJd, true), false);
+  assert.equal(isDegraded('no-jd', noJd, false), true);
+});
+
+test('a stack whose services are down is stopped, not degraded', () => {
+  assert.equal(isDegraded('jd', { translator: up.translator, jdc: container('sv2-jdc', 'stopped') }, false), false);
+  assert.equal(isDegraded('no-jd', { translator: container('sv2-translator', 'stopped'), jdc: null }, false), false);
+  assert.equal(isDegraded('no-jd', { translator: null, jdc: null }, false), false);
 });

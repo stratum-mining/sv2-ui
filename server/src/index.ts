@@ -58,6 +58,7 @@ import { ActivePoolTracker } from './active-pool.js';
 import { AttemptLimiter } from './attempt-limiter.js';
 import { isDegraded, isOnlyTranslatorStopped, isStackRunning } from './stack-health.js';
 import { AutoStartReconciler } from './auto-start.js';
+import { isTranslatorReady } from './translator-ready.js';
 import { TranslatorRecovery } from './translator-recovery.js';
 import {
   CredentialError,
@@ -89,7 +90,7 @@ import {
   getTelegramHashrate,
   getTelegramStackId,
   getTelegramWorkerCount,
-  isTelegramTranslatorRestarting,
+  isTelegramTranslatorReconnecting,
   mapWithConcurrency,
   TelegramApiError,
   TelegramConfigError,
@@ -299,6 +300,10 @@ async function reconcileAndStartStack(prepared: Extract<PreparedServiceConfig, {
   // Preparation happens before disrupting an active stack. If saved input
   // needs review, callers return that guidance without causing downtime.
   await stopStack();
+  // What was observed about the previous stack's Translator says nothing about
+  // the next one. Kept, the time it spent without an upstream would count
+  // against a stack that has just started, and report it as failing at once.
+  translatorRecovery.observe({ kind: 'not-applicable' }, Date.now());
 
   const changedFiles = await reconcileServiceConfigFiles(prepared.files, CONFIG_DIR);
   if (changedFiles.length > 0) {
@@ -622,22 +627,29 @@ async function getCurrentStatus(): Promise<StatusResponse> {
       console.error('Status: container inspect failed:', error);
     }
   }
-  const running = isStackRunning(state.mode, containers);
   const recovery = translatorRecovery.status(Date.now());
-  const degraded = isDegraded(state.mode, containers, recovery.recovering);
+  const translatorConnected = recovery.connectedContainerId !== null &&
+    recovery.connectedContainerId === containers.translator?.id;
+  // A Translator without an upstream stays up, so the containers being up is
+  // not enough to say that mining is running.
+  const running = isStackRunning(state.mode, containers) && translatorConnected;
+  const degraded = isDegraded(state.mode, containers, translatorConnected);
   const prepared = state.configured ? prepareServiceConfig(state.data) : null;
   const configurationIssues = prepared?.kind === 'needs-setup-review' ? prepared.issues : [];
   const isSovereignSolo = state.data?.miningMode === 'solo' && state.data?.mode === 'jd';
   const pools = state.data && !isSovereignSolo ? configuredPools(state.data) : [];
 
-  // JDC keeps its upstream while the Translator restarts, so a degraded
+  // JDC keeps its upstream while the Translator is away, so a degraded JD
   // stack still reports the pool JDC is connected to.
   const upstreamUp = running || degraded;
   if (!upstreamUp) {
     activePoolTracker.reset();
   }
 
-  const activePool = upstreamUp && state.mode && pools.length > 0
+  // Without JDC the pools are the Translator's own upstreams. Its log shows a
+  // lost pool only once it tries the next one, which can be a backoff later,
+  // so the last pool would read as active while it has none.
+  const activePool = (state.mode === 'jd' ? upstreamUp : running) && pools.length > 0
     ? await activePoolTracker.getActivePool(
       state.mode === 'jd' ? 'jdc' : 'translator',
       pools
@@ -1497,13 +1509,19 @@ function sumShareCounter(
 
 async function getTelegramActivitySnapshot(): Promise<TelegramActivitySnapshot> {
   const status = await getCurrentStatus();
-  const translatorRestarting = isTelegramTranslatorRestarting(status);
+  const translatorReconnecting = isTelegramTranslatorReconnecting(status);
 
-  if (translatorRestarting || !status.running || !status.mode) {
+  if (translatorReconnecting || !status.running || !status.mode) {
     return {
-      unavailable: translatorRestarting || status.dockerError !== null,
+      unavailable: translatorReconnecting || status.dockerError !== null,
       dockerUnreachable: status.dockerError !== null,
       running: false,
+      // A stack whose services are up while the Translator is away is still
+      // the same stack: the pool it comes back on is compared with the one
+      // from before. One that stopped has no id.
+      stackId: status.degraded
+        ? getTelegramStackId(status.mode === 'jd', status.containers)
+        : null,
       poolName: status.poolName,
       activePoolIndex: status.activePoolIndex,
       hashrate: null,
@@ -1722,10 +1740,11 @@ app.get('*', (_req, res) => {
 });
 
 /**
- * JD mode only: restart a Translator that stopped while JDC keeps running,
- * without touching JDC. Runs more often than the auto-start reconciler so
- * SV1 firmware reconnects within seconds after JDC switches pools, and only
- * takes the stack lock when it actually restarts the Translator.
+ * Check whether the Translator can serve SV1 miners, in both modes, and in JD
+ * mode restart one that stopped while JDC keeps running, without touching
+ * JDC. Runs more often than the auto-start reconciler so a lost upstream and
+ * its return show within seconds, and only takes the stack lock when it
+ * actually restarts the Translator.
  */
 async function recoverTranslator(): Promise<void> {
   if (translatorRecoveryCheckRunning || stackBusyReason || isShuttingDown) return;
@@ -1733,29 +1752,33 @@ async function recoverTranslator(): Promise<void> {
 
   try {
     const state = await loadState();
-    if (!state.configured || !state.data || !state.shouldBeRunning || state.mode !== 'jd') {
+    if (!state.configured || !state.data || !state.shouldBeRunning || !state.mode) {
       translatorRecovery.observe({ kind: 'not-applicable' }, Date.now());
       return;
     }
 
-    const containers = await getStackStatus('jd');
-    if (isStackRunning('jd', containers)) {
-      translatorRecovery.observe({ kind: 'up' }, Date.now());
+    const containers = await getStackStatus(state.mode);
+    const stopped = isOnlyTranslatorStopped(state.mode, containers);
+    if (!stopped && !isStackRunning(state.mode, containers)) {
+      // More than the Translator is down: the auto-start reconciler restarts
+      // the whole stack.
+      translatorRecovery.observe({ kind: 'not-applicable' }, Date.now());
       return;
     }
-    if (!isOnlyTranslatorStopped('jd', containers)) {
-      // JDC is down too: the auto-start reconciler restarts the whole stack.
-      translatorRecovery.observe({ kind: 'not-applicable' }, Date.now());
+    if (!stopped && containers.translator &&
+      await isTranslatorReady(getContainerUrl('sv2-translator', TRANSLATOR_MONITORING_PORT))) {
+      translatorRecovery.observe({ kind: 'up', containerId: containers.translator.id }, Date.now());
       return;
     }
 
     // JDC listens for downstreams once it has an upstream or mines solo.
     const pools = configuredPools(state.data);
-    const jdcHasUpstream = state.data.miningMode === 'solo' || (pools.length > 0 && (
+    const upstreamReady = state.mode !== 'jd' || state.data.miningMode === 'solo' || (pools.length > 0 && (
       await activePoolTracker.getActivePool('jdc', pools) !== null ||
       activePoolTracker.isSoloFallback('jdc', pools)
     ));
-    translatorRecovery.observe({ kind: 'down', jdcHasUpstream }, Date.now());
+    translatorRecovery.observe({ kind: 'down', stopped, upstreamReady }, Date.now());
+    // Only a stopped Translator is restarted, which only happens in JD mode.
     if (!translatorRecovery.restartDue()) return;
 
     // Setup review and configuration drift need the full restart path.

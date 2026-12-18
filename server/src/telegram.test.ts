@@ -15,7 +15,7 @@ import {
   getTelegramHashrate,
   getTelegramStackId,
   getTelegramWorkerCount,
-  isTelegramTranslatorRestarting,
+  isTelegramTranslatorReconnecting,
   TelegramApiError,
   TelegramConfigError,
   TelegramService,
@@ -1497,16 +1497,16 @@ test('in JD mode a new Translator does not change the stack id', () => {
   assert.equal(getTelegramStackId(false, { translator: null, jdc: null }), null);
 });
 
-test('only a Translator that is not yet failing counts as restarting', () => {
+test('only a Translator that is not yet failing counts as reconnecting', () => {
   const down = { running: false, degraded: true, translatorFailing: false };
-  assert.equal(isTelegramTranslatorRestarting(down), true);
-  assert.equal(isTelegramTranslatorRestarting({ ...down, translatorFailing: true }), false);
-  // JDC is down too: a real stop.
-  assert.equal(isTelegramTranslatorRestarting({ ...down, degraded: false }), false);
-  assert.equal(isTelegramTranslatorRestarting({ ...down, running: true }), false);
+  assert.equal(isTelegramTranslatorReconnecting(down), true);
+  assert.equal(isTelegramTranslatorReconnecting({ ...down, translatorFailing: true }), false);
+  // The stack's own service is down too: a real stop.
+  assert.equal(isTelegramTranslatorReconnecting({ ...down, degraded: false }), false);
+  assert.equal(isTelegramTranslatorReconnecting({ ...down, running: true }), false);
 });
 
-test('a failover is reported across the Translator restart it causes', async (t) => {
+test('a failover is reported across the Translator reconnect it causes', async (t) => {
   const { service, telegram } = await pairService(t);
   await service.updateSettings({ notifyOnStatusChange: true });
   const sentBefore = telegram.callsFor('sendMessage').length;
@@ -1560,6 +1560,48 @@ test('the pool failover setting also controls the solo fallback alert', async (t
 
   await service.poll(async () => snapshot({ poolName: 'Primary pool', activePoolIndex: 0, stackId: 'jdc-1' }));
   await service.poll(async () => soloSnapshot());
+
+  assert.deepEqual(sentTexts(telegram, sentBefore), []);
+});
+
+/** The check once an outage has lasted: mining is not running, on a stack that is still up. */
+function translatorAway(stackId: string | null): TelegramActivitySnapshot {
+  return snapshot({
+    running: false,
+    poolName: null,
+    recordKey: null,
+    activePoolIndex: null,
+    stackId,
+    hashrate: null,
+    workers: null,
+    sharesSubmitted: null,
+    sharesRejected: null,
+    channels: null,
+  });
+}
+
+test('a pool change during a long Translator outage is reported once mining is back', async (t) => {
+  const { service, telegram } = await pairService(t);
+  const sentBefore = telegram.callsFor('sendMessage').length;
+
+  await service.poll(async () => snapshot({ poolName: 'Primary pool', activePoolIndex: 0, stackId: 'stack-1' }));
+  // The primary pool is gone for longer than an outage takes to be declared.
+  await service.poll(async () => translatorAway('stack-1'));
+  await service.poll(async () => snapshot({ poolName: 'Fallback pool', activePoolIndex: 1, stackId: 'stack-1' }));
+
+  // With the start and stop alerts off, this is the only word of it.
+  assert.deepEqual(sentTexts(telegram, sentBefore), ['🔁 Pool failover\nFrom: Primary pool\nTo: Fallback pool']);
+});
+
+test('a stack that stopped during the outage starts over', async (t) => {
+  const { service, telegram } = await pairService(t);
+  const sentBefore = telegram.callsFor('sendMessage').length;
+
+  await service.poll(async () => snapshot({ poolName: 'Primary pool', activePoolIndex: 0, stackId: 'stack-1' }));
+  await service.poll(async () => translatorAway('stack-1'));
+  // The stack is stopped, then started again from new containers.
+  await service.poll(async () => translatorAway(null));
+  await service.poll(async () => snapshot({ poolName: 'Fallback pool', activePoolIndex: 1, stackId: 'stack-2' }));
 
   assert.deepEqual(sentTexts(telegram, sentBefore), []);
 });

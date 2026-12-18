@@ -143,7 +143,8 @@ export class AutoStartReconciler {
       }
 
       // recoverTranslator restarts the Translator on its own schedule. A full
-      // restart here would recreate JDC and send it back to the primary pool.
+      // restart here would recreate JDC and disconnect the SV2 devices mining
+      // through it.
       if (drift.length === 0 && isOnlyTranslatorStopped(state.mode, containers)) {
         this.resetRecoveryState();
         return;

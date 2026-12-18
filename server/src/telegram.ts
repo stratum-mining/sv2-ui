@@ -365,10 +365,9 @@ function resolveClientHashrate(
 
 /**
  * Identifies the running stack. SV2 UI recreates containers on every start, so
- * a different id means a restart. In JD mode only JDC counts: the Translator's
- * only upstream is JDC, so it exits whenever JDC switches pools and is recreated
- * with a new id while the stack keeps running. Counting it would make every
- * failover look like a restart, and restarts are not reported as failovers.
+ * a different id means a restart. In JD mode only JDC counts: a Translator that
+ * stopped is recreated with a new id while JDC and the stack keep running, and
+ * counting it would make that look like a restart.
  */
 export function getTelegramStackId(
   isJdMode: boolean,
@@ -378,12 +377,13 @@ export function getTelegramStackId(
 }
 
 /**
- * In JD mode a pool switch stops the Translator for a few seconds while JDC
- * keeps running. That is not mining stopping: treating it as a stop would forget
- * the pool in use, so the switch could never be reported. Once the Translator
- * has been failing for a while (`translatorFailing`), it is a real outage.
+ * A pool switch leaves the Translator without an upstream for a few seconds
+ * while the stack stays up. That is not mining stopping: treating it as a stop
+ * would forget the pool in use, so the switch could never be reported. Once the
+ * Translator has been failing for a while (`translatorFailing`), it is a real
+ * outage.
  */
-export function isTelegramTranslatorRestarting(status: {
+export function isTelegramTranslatorReconnecting(status: {
   running: boolean;
   degraded: boolean;
   translatorFailing: boolean;
@@ -1833,7 +1833,12 @@ export class TelegramService {
 
   private updateLastKnownPool(snapshot: TelegramActivitySnapshot): void {
     if (!snapshot.running) {
-      this.lastKnownPool = null;
+      // Only a stack that stopped starts over. One that is still up while the
+      // Translator is away keeps its id: mining can come back on another
+      // pool, and that is compared with what came before the outage.
+      if (!snapshot.stackId) {
+        this.lastKnownPool = null;
+      }
     } else if (snapshot.poolName !== null && snapshot.activePoolIndex !== null) {
       this.lastKnownPool = {
         name: snapshot.poolName,

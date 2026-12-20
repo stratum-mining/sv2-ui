@@ -6,6 +6,7 @@ import Docker from 'dockerode';
 import Modem from 'docker-modem';
 
 import {
+  autoDiscoverBitcoinRpc,
   containerLogsPath,
   DOCKER_CALL_TIMEOUT_MS,
   DockerDisabledError,
@@ -15,7 +16,6 @@ import {
   getDockerConnectionInfo,
   isDockerAvailable,
   normalizeDockerError,
-  probeBitcoinRpcWithDocker,
   probeBitcoinSocketWithDocker,
   getStackStatus,
   restartTranslator,
@@ -856,6 +856,6 @@ test('setDockerEnabled(false) rejects Docker entry points without probing host s
   await assert.rejects(() => ensureDockerAvailable(), DockerDisabledError);
   await assert.rejects(() => detectHostLanAddress(), DockerDisabledError);
   await assert.rejects(() => probeBitcoinSocketWithDocker('/tmp/node.sock'), DockerDisabledError);
-  await assert.rejects(() => probeBitcoinRpcWithDocker('/tmp/bitcoin', 'mainnet'), DockerDisabledError);
+  await assert.rejects(() => autoDiscoverBitcoinRpc(), DockerDisabledError);
   assert.equal(existsSpy.mock.callCount(), 0);
 });

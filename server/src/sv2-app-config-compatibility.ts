@@ -14,12 +14,8 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import {
-  JDC_AUTHORITY_PUBLIC_KEY,
-  SUPPORTED_BITCOIN_CORE_VERSIONS,
-  SV2_APP_IMAGES,
-} from '@sv2-ui/shared';
-import type { BitcoinCoreVersion, BitcoinNetwork } from '@sv2-ui/shared';
+import { JDC_AUTHORITY_PUBLIC_KEY, SV2_APP_IMAGES } from '@sv2-ui/shared';
+import type { BitcoinNetwork } from '@sv2-ui/shared';
 import { prepareServiceConfig } from './service-config.js';
 import type { SetupData } from './types.js';
 
@@ -264,10 +260,7 @@ function baseSetup(): SetupData {
   };
 }
 
-function jdSetup(
-  coreVersion: BitcoinCoreVersion,
-  network: BitcoinNetwork = 'mainnet',
-): SetupData {
+function jdSetup(network: BitcoinNetwork = 'mainnet'): SetupData {
   const coinbaseRewardAddress = network === 'regtest'
     ? 'bcrt1qw508d6qejxtdg4y5r3zarvary0c5xw7kygt080'
     : '1BoatSLRHtKNngkdXEeobR76b53LETtpyT';
@@ -279,7 +272,6 @@ function jdSetup(
     ...baseSetup(),
     mode: 'jd',
     bitcoin: {
-      core_version: coreVersion,
       network,
       os: 'linux',
       customDataDir: '',
@@ -347,7 +339,7 @@ async function main(): Promise<void> {
       '/app/translator_sv2',
     );
 
-    const jdPrepared = prepareServiceConfig(jdSetup(SUPPORTED_BITCOIN_CORE_VERSIONS[0]));
+    const jdPrepared = prepareServiceConfig(jdSetup());
     if (jdPrepared.kind !== 'ready') throw new Error('Could not prepare JD smoke-test configuration');
     const jdTranslatorConfig = jdPrepared.files.find((file) => file.filename === 'translator.toml');
     if (!jdTranslatorConfig) throw new Error('No JD Translator configuration was generated');
@@ -379,33 +371,23 @@ async function main(): Promise<void> {
       '/app/jd_client_sv2',
     );
 
-    // Only the JDC config depends on the Bitcoin Core version.
-    for (const coreVersion of SUPPORTED_BITCOIN_CORE_VERSIONS) {
-      const prepared = prepareServiceConfig(jdSetup(coreVersion));
-      if (prepared.kind !== 'ready') {
-        throw new Error(`Could not prepare JD smoke-test configuration for Bitcoin Core ${coreVersion}`);
-      }
-      const jdcConfig = prepared.files.find((file) => file.filename === 'jdc.toml');
-      if (!jdcConfig) throw new Error('No JDC configuration was generated');
+    const jdcConfig = jdPrepared.files.find((file) => file.filename === 'jdc.toml');
+    if (!jdcConfig) throw new Error('No JDC configuration was generated');
+    const jdcPath = path.join(configDir, jdcConfig.filename);
+    await writeFile(jdcPath, jdcConfig.contents);
 
-      const jdcPath = path.join(configDir, `core-${coreVersion}-${jdcConfig.filename}`);
-      await writeFile(jdcPath, jdcConfig.contents);
-
-      await checkGeneratedConfig(
-        `JDC config for Bitcoin Core ${coreVersion}`,
-        SV2_APP_IMAGES.jd.jdc,
-        jdcPath,
-        '/config/jdc.toml',
-        '/app/jd_client_sv2',
-      );
-    }
+    await checkGeneratedConfig(
+      'JDC config',
+      SV2_APP_IMAGES.jd.jdc,
+      jdcPath,
+      '/config/jdc.toml',
+      '/app/jd_client_sv2',
+    );
 
     // The network and the reward address are parsed together. A regtest
     // address also proves the image accepts the regtest network name, which
     // this repository offers only where regtest is enabled.
-    const regtestPrepared = prepareServiceConfig(
-      jdSetup(SUPPORTED_BITCOIN_CORE_VERSIONS[0], 'regtest'),
-    );
+    const regtestPrepared = prepareServiceConfig(jdSetup('regtest'));
     if (regtestPrepared.kind !== 'ready') {
       throw new Error('Could not prepare the regtest JDC smoke-test configuration');
     }

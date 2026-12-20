@@ -8,7 +8,6 @@
 
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { normalizeBitcoinCoreVersion } from '@sv2-ui/shared';
 import { normalizeSetupData } from './config-generator.js';
 import { ensureConfigDir } from './config-dir.js';
 import { writeFileAtomically } from './atomic-write.js';
@@ -41,20 +40,6 @@ export function getDefaultState(): SavedState {
     data: null,
     shouldBeRunning: false,
   };
-}
-
-function normalizePersistedSetupData(data: SetupData): SetupData {
-  const normalizedBitcoinData = data.bitcoin
-    ? {
-      ...data,
-      bitcoin: {
-        ...data.bitcoin,
-        core_version: normalizeBitcoinCoreVersion(data.bitcoin.core_version),
-      },
-    }
-    : data;
-
-  return normalizeSetupData(normalizedBitcoinData);
 }
 
 /**
@@ -91,7 +76,7 @@ export function normalizeSavedState(rawState: unknown): SavedState {
 
   const data = rawData === undefined || rawData === null
     ? null
-    : normalizePersistedSetupData(rawData as unknown as SetupData);
+    : normalizeSetupData(rawData as unknown as SetupData);
 
   return {
     configured,
@@ -155,7 +140,7 @@ export async function saveSavedState(
   data: SetupData,
   shouldBeRunning = true,
 ): Promise<void> {
-  const normalizedData = normalizePersistedSetupData(data);
+  const normalizedData = normalizeSetupData(data);
   await ensureConfigDir(path.dirname(stateFile));
   await writeFileAtomically(stateFile, JSON.stringify({
     configured: true,

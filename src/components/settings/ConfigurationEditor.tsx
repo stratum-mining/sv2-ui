@@ -37,9 +37,7 @@ import {
   DEFAULT_SHARES_PER_MINUTE,
   DEFAULT_DOWNSTREAM_EXTRANONCE2_SIZE,
   DEFAULT_MIN_HASHRATE,
-  formatBitcoinCoreVersion,
   getMinerTelemetryCidrError,
-  normalizeBitcoinCoreVersion,
   normalizeMinerTelemetryCidr,
 } from '@sv2-ui/shared';
 import { Loader2, Pencil, Check, X } from 'lucide-react';
@@ -238,7 +236,6 @@ export function ConfigurationEditor({
   const isSovereignSolo = isSoloMode && isJdMode;
   const isSoloPool = isSoloMode && activeMode === 'no-jd';
   const showVardiff = activeMode === 'no-jd';
-  const bitcoinCoreVersion = normalizeBitcoinCoreVersion(config.bitcoin?.core_version);
   const templateModeLabel = isSoloMode
     ? isJdMode
       ? 'Sovereign Solo Mining'
@@ -684,9 +681,6 @@ export function ConfigurationEditor({
         <div className="p-4 rounded-lg border border-border/50 bg-muted/20 space-y-2">
           <div className="flex items-center gap-2">
             <p className="font-medium">Bitcoin Core</p>
-            <Badge variant="outline" className="text-xs">
-              {bitcoinCoreVersion ? formatBitcoinCoreVersion(bitcoinCoreVersion) : 'Not selected'}
-            </Badge>
             <Badge variant="outline" className="text-xs">{config.bitcoin.network}</Badge>
           </div>
           <p className="text-muted-foreground font-mono text-xs truncate">

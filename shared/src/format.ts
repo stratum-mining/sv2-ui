@@ -47,39 +47,15 @@ export function formatSupportedVersions(): string {
   return `${v.slice(0, -1).join(', ')}, or ${v[v.length - 1]}`;
 }
 
-export function normalizeBitcoinCoreVersion(
-  version: string | null | undefined
-): BitcoinCoreVersion | null {
-  if (!version) return null;
-
-  const major = version.split('.')[0];
-  return SUPPORTED_BITCOIN_CORE_VERSIONS.includes(major as BitcoinCoreVersion)
-    ? major as BitcoinCoreVersion
-    : null;
-}
-
-export function isSupportedBitcoinCoreVersion(
-  version: string | null | undefined
-): boolean {
-  return normalizeBitcoinCoreVersion(version) !== null;
-}
-
 export function rpcVersionToCoreVersion(rpcVersion: number): BitcoinCoreVersion | null {
-  const major = Math.floor(rpcVersion / 10000);
-  return normalizeBitcoinCoreVersion(String(major));
+  const major = String(Math.floor(rpcVersion / 10000)) as BitcoinCoreVersion;
+  return SUPPORTED_BITCOIN_CORE_VERSIONS.includes(major) ? major : null;
 }
 
 export function rpcVersionToDisplayVersion(rpcVersion: number): string {
   const major = Math.floor(rpcVersion / 10000);
   const minor = Math.floor((rpcVersion % 10000) / 100);
   return `${major}.${minor}`;
-}
-
-export function bitcoinCoreVersionToIpcMajor(
-  version: string | null | undefined
-): number | null {
-  const normalized = normalizeBitcoinCoreVersion(version);
-  return normalized ? Number(normalized) : null;
 }
 
 export function inferOsFromDataDir(dataDir: string): OperatingSystem {

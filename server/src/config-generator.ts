@@ -13,8 +13,6 @@ import {
   DEFAULT_DOWNSTREAM_EXTRANONCE2_SIZE,
   MAX_DOWNSTREAM_EXTRANONCE2_SIZE,
   DEFAULT_MIN_HASHRATE,
-  bitcoinCoreVersionToIpcMajor,
-  formatSupportedVersions,
   normalizeMinerTelemetryCidr,
 } from '@sv2-ui/shared';
 import type { JdcConfig, PoolConfig, SetupData, TranslatorConfig } from './types.js';
@@ -304,11 +302,6 @@ export function generateJdcConfig(data: SetupData): string | null {
     return null;
   }
 
-  const bitcoinCoreIpcVersion = bitcoinCoreVersionToIpcMajor(bitcoin.core_version);
-  if (!bitcoinCoreIpcVersion) {
-    throw new Error(`Bitcoin Core IPC version ${formatSupportedVersions()} is required`);
-  }
-
   const isSovereignSolo = normalizedData.miningMode === 'solo';
   const jdcSignature = isSovereignSolo ? (jdc.jdc_signature || 'solo_miner') : jdc.jdc_signature;
 
@@ -384,7 +377,6 @@ monitoring_cache_refresh_secs = ${MONITORING_CACHE_REFRESH_SECS}
 ${upstreamsConfig}${minerTelemetryConfig(normalizedData.miner_telemetry_cidr)}
 # Bitcoin Core IPC config
 [template_provider_type.BitcoinCoreIpc]
-version = ${bitcoinCoreIpcVersion}
 network = "${bitcoin.network}"
 fee_threshold = ${feeThreshold}
 min_interval = ${minInterval}

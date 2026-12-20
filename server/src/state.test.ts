@@ -54,7 +54,7 @@ test('writes canonical saved setup atomically', async () => {
   }
 });
 
-test('normalizes legacy saved setup values', async () => {
+test('loads a setup that an earlier release saved with a Bitcoin Core version', async () => {
   const configDir = await mkdtemp(path.join(os.tmpdir(), 'sv2-ui-state-'));
   const stateFile = path.join(configDir, 'state.json');
   try {
@@ -75,7 +75,7 @@ test('normalizes legacy saved setup values', async () => {
     }));
 
     const state = await loadSavedState(stateFile);
-    assert.equal(state.data?.bitcoin?.core_version, '30');
+    assert.equal(state.data?.bitcoin?.socket_path, '/tmp/bitcoin.sock');
     assert.equal(state.shouldBeRunning, true);
   } finally {
     await rm(configDir, { recursive: true, force: true });

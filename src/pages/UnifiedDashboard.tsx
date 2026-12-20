@@ -2,7 +2,6 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'wouter';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle, Search, Play, Trash2 } from 'lucide-react';
-import { BITCOIN_CORE_VERSION_UNSUPPORTED_ISSUE } from '@sv2-ui/shared';
 import { Alert, AlertTitle } from '@/components/ui/alert';
 import { ConnectionAlert } from '@/components/ui/connection-alert';
 import { InfoPopover } from '@/components/ui/info-popover';
@@ -49,7 +48,6 @@ const RANGE_DESCRIPTIONS: Record<TimeRange, string> = {
   '15m': 'Last 15 minutes · sampled every 5 seconds',
   '1h': 'Last hour · sampled every 5 seconds',
 };
-const BITCOIN_CORE_VERSION_MISMATCH_CODE = 'jdc-bitcoin-core-unsupported-mining-interface';
 const BITCOIN_CORE_DISCONNECTED_CODE = 'jdc-bitcoin-core-disconnected';
 const SETUP_TARGET_STEP_STORAGE_KEY = 'sv2-ui-setup-target-step';
 const SETUP_REVIEW_STORAGE_KEY = 'sv2-ui-setup-review';
@@ -181,9 +179,7 @@ export function UnifiedDashboard() {
     (degradedForSecs ?? 0) >= TRANSLATOR_BANNER_DELAY_SECS;
   const configurationIssue = configurationIssues[0] ?? null;
   const canReviewConfiguration = capabilities.setup &&
-    configurationIssue?.code !== 'saved-setup-unavailable' &&
-    // Setup can't change the version the node runs, so it can't resolve this.
-    configurationIssue?.code !== BITCOIN_CORE_VERSION_UNSUPPORTED_ISSUE;
+    configurationIssue?.code !== 'saved-setup-unavailable';
   const canResetConfiguration = capabilities.setup && configurationIssue?.code === 'saved-setup-unavailable';
 
   // log-derived diagnostics from the API
@@ -755,10 +751,7 @@ export function UnifiedDashboard() {
       {/* log-derived Diagnostic Banners */}
       {diagnostics.map((diagnostic) => {
         const showBitcoinSetupButton =
-          capabilities.setup && (
-            diagnostic.code === BITCOIN_CORE_VERSION_MISMATCH_CODE ||
-            diagnostic.code === BITCOIN_CORE_DISCONNECTED_CODE
-          );
+          capabilities.setup && diagnostic.code === BITCOIN_CORE_DISCONNECTED_CODE;
 
         return (
           <Alert

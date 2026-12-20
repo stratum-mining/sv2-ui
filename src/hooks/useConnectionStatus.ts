@@ -19,7 +19,8 @@ type ResolveConnectionStatusOptions = {
   servicesHealthy: boolean;
   /** JD mode: JDC is healthy while the Translator is not. */
   translatorOnlyDown: boolean;
-  isOrchestrated: boolean;
+  /** Whether the backend tracks active pool / solo-fallback state. */
+  hasDiagnostics: boolean;
   isRunning: boolean;
   /** Server-side: JDC is up while the Translator is down or restarting. */
   isDegraded: boolean;
@@ -34,15 +35,15 @@ export function resolveConnectionStatus({
   isHealthLoading,
   servicesHealthy,
   translatorOnlyDown,
-  isOrchestrated,
+  hasDiagnostics,
   isRunning,
   isDegraded,
   isSoloMining,
   isSoloFallback = false,
   activePoolIndex,
 }: ResolveConnectionStatusOptions): ConnectionStatus['status'] {
-  const hasConfirmedPool = !isOrchestrated || isSoloMining || activePoolIndex !== null;
-  const isAwaitingPool = isOrchestrated && (isRunning || isDegraded) && !isSoloMining && activePoolIndex === null;
+  const hasConfirmedPool = !hasDiagnostics || isSoloMining || activePoolIndex !== null;
+  const isAwaitingPool = hasDiagnostics && (isRunning || isDegraded) && !isSoloMining && activePoolIndex === null;
 
   if (isHealthLoading || isAwaitingPool) return 'connecting';
   if (!hasConfirmedPool) return 'disconnected';
@@ -52,7 +53,7 @@ export function resolveConnectionStatus({
     return isSoloFallback || (activePoolIndex ?? 0) > 0 ? 'fallback' : 'connected';
   }
   // JDC stays on its upstream and keeps mining for SV2 firmware; SV1
-  // firmware reconnects once auto-start brings the Translator back.
+  // firmware reconnects once the Translator is back.
   return translatorOnlyDown ? 'degraded' : 'disconnected';
 }
 
@@ -62,7 +63,7 @@ export function resolveConnectionStatus({
  */
 export function useConnectionStatus(): ConnectionStatus {
   const {
-    isOrchestrated,
+    capabilities,
     isRunning,
     isDegraded,
     translatorFailing,
@@ -86,10 +87,12 @@ export function useConnectionStatus(): ConnectionStatus {
   const jdcHealthy        = jdcOk === true && !jdcHealthError;
   const isHealthLoading   = translatorHealthLoading || (isJdMode && jdcHealthLoading);
   const isSovereignSolo   = miningMode === 'solo' && templateMode === 'jd';
-  // JD mode: the status poll can see the Translator container stop before
-  // its health check fails, e.g. on the same poll that reports JDC's new pool.
-  const translatorStopped = isDegraded &&
-    containers.translator?.status !== 'healthy' && containers.translator?.status !== 'starting';
+  const isSoloFallback    = soloFallback === true;
+  // When container state is reported, the status poll can see the Translator
+  // container stop before its health check fails, e.g. on the same poll that
+  // reports JDC's new pool.
+  const translatorStopped = isDegraded && containers.translator !== null &&
+    containers.translator.status !== 'healthy' && containers.translator.status !== 'starting';
   const translatorUp      = translatorHealthy && !translatorStopped;
   const servicesHealthy   = isJdMode ? (translatorUp && jdcHealthy) : translatorHealthy;
   const translatorOnlyDown = isJdMode && jdcHealthy && !translatorUp;
@@ -97,11 +100,11 @@ export function useConnectionStatus(): ConnectionStatus {
     isHealthLoading,
     servicesHealthy,
     translatorOnlyDown,
-    isOrchestrated,
+    hasDiagnostics: capabilities.diagnostics,
     isRunning,
     isDegraded,
-    isSoloMining: isSovereignSolo || soloFallback,
-    isSoloFallback: soloFallback,
+    isSoloMining: isSovereignSolo || isSoloFallback,
+    isSoloFallback,
     activePoolIndex,
   });
   const hasUpstream = status === 'connected' || status === 'fallback' || status === 'degraded';
@@ -111,9 +114,13 @@ export function useConnectionStatus(): ConnectionStatus {
 
   return {
     status,
-    statusLabel: isSovereignSolo
-      ? 'Sovereign Solo'
-      : soloFallback ? 'Solo Mining (fallback)' : null,
+    // Without active-pool diagnostics, health probes succeed during solo mining
+    // or solo fallback too, so avoid implying a pool connection.
+    statusLabel: !capabilities.diagnostics
+      ? 'Services online'
+      : isSovereignSolo
+        ? 'Sovereign Solo'
+        : isSoloFallback ? 'Solo Mining (fallback)' : null,
     activePoolAddress: hasUpstream ? activePoolAddress : null,
     activePoolPort: hasUpstream ? activePoolPort : null,
     activePoolAuthorityPublicKey: hasUpstream ? activePoolAuthorityPublicKey : null,

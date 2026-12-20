@@ -8,13 +8,21 @@ import Modem from 'docker-modem';
 import {
   containerLogsPath,
   DOCKER_CALL_TIMEOUT_MS,
+  DockerDisabledError,
+  detectHostLanAddress,
+  ensureDockerAvailable,
   getBitcoinRpcProbeTransports,
   getDockerConnectionInfo,
+  isDockerAvailable,
   normalizeDockerError,
+  probeBitcoinRpcWithDocker,
+  probeBitcoinSocketWithDocker,
   getStackStatus,
   restartTranslator,
+  setDockerEnabled,
   startJdc,
   startTranslator,
+  stopStack,
   streamContainerLogText,
 } from './docker.js';
 import { formatMergedLogLine, type MergedLogLine } from './logs/export.js';
@@ -832,4 +840,22 @@ test('restartTranslator recreates only the Translator and leaves JDC running', a
 
   assert.deepEqual(touched, ['sv2-translator']);
   assert.deepEqual(created.map((options) => options.name), ['sv2-translator']);
+});
+
+test('setDockerEnabled(false) rejects Docker entry points without probing host sockets', async (t) => {
+  setDockerEnabled(false);
+  t.after(() => setDockerEnabled(true));
+  const existsSpy = t.mock.method(fs, 'existsSync', () => {
+    throw new Error('host sockets must not be probed while Docker is disabled');
+  });
+
+  assert.throws(() => getDockerConnectionInfo(), DockerDisabledError);
+  await assert.rejects(() => getStackStatus('jd'), DockerDisabledError);
+  await assert.rejects(() => stopStack(), DockerDisabledError);
+  await assert.rejects(() => isDockerAvailable(), DockerDisabledError);
+  await assert.rejects(() => ensureDockerAvailable(), DockerDisabledError);
+  await assert.rejects(() => detectHostLanAddress(), DockerDisabledError);
+  await assert.rejects(() => probeBitcoinSocketWithDocker('/tmp/node.sock'), DockerDisabledError);
+  await assert.rejects(() => probeBitcoinRpcWithDocker('/tmp/bitcoin', 'mainnet'), DockerDisabledError);
+  assert.equal(existsSpy.mock.callCount(), 0);
 });

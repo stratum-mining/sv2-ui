@@ -6,6 +6,7 @@ import { OnboardingLayout } from '@/components/setup/OnboardingLayout';
 import { Card, CardContent } from '@/components/ui/card';
 import { useAuth } from '@/hooks/useAuth';
 import { useConnectionStatus } from '@/hooks/useConnectionStatus';
+import { useSetupStatus } from '@/hooks/useSetupStatus';
 import { formatVersionLine, useVersionInfo } from '@/hooks/useVersionInfo';
 import { faqData, type FaqItem } from '@/data/faq-data';
 import { ChevronDown, ChevronUp } from 'lucide-react';
@@ -57,6 +58,7 @@ export function FAQ() {
 
 function SignedInFaq() {
   const { status: connectionStatus, statusLabel: connectionLabel, activePoolAddress, activePoolPort, activePoolAuthorityPublicKey, activePoolIndex, uptime, translatorFailing: headerTranslatorFailing } = useConnectionStatus();
+  const { capabilities } = useSetupStatus();
 
   return (
     <Shell
@@ -68,6 +70,7 @@ function SignedInFaq() {
       activePoolIndex={activePoolIndex ?? undefined}
       uptime={uptime}
       translatorFailing={headerTranslatorFailing}
+      canManageLifecycle={capabilities.lifecycle}
     >
       <FaqContent />
     </Shell>

@@ -33,7 +33,8 @@ export function ConfigurationTab() {
   const [config, setConfig] = useState<SetupData | null>(null);
   const [loading, setLoading] = useState(true);
   const {
-    isOrchestrated,
+    hasLastKnownStatus,
+    capabilities,
     isConfigured,
     isRunning,
     isDegraded,
@@ -59,7 +60,7 @@ export function ConfigurationTab() {
   const [isResetDialogOpen, setIsResetDialogOpen] = useState(false);
 
   useEffect(() => {
-    if (isOrchestrated && isConfigured) {
+    if (capabilities.settings && isConfigured) {
       getCurrentConfig().then(cfg => {
         setConfig(cfg);
         setLoading(false);
@@ -67,7 +68,7 @@ export function ConfigurationTab() {
     } else {
       setLoading(false);
     }
-  }, [isOrchestrated, isConfigured]);
+  }, [capabilities.settings, isConfigured]);
 
   useEffect(() => {
     if (!saveSuccess) return;
@@ -117,11 +118,11 @@ export function ConfigurationTab() {
     });
   });
 
-  if (!isOrchestrated) {
+  if (!capabilities.settings && !capabilities.lifecycle && !capabilities.setup) {
     return (
       <div className="space-y-6 animate-in slide-in-from-left-2 duration-300">
         {isBackendError && (
-          <ConnectionAlert isOrchestrated={isOrchestrated} className="mb-6" />
+          <ConnectionAlert hasLastKnownStatus={hasLastKnownStatus} className="mb-6" />
         )}
         <Card className="border-dashed">
           <CardContent className="pt-6">
@@ -142,7 +143,7 @@ export function ConfigurationTab() {
     return (
       <div className="space-y-6 animate-in slide-in-from-left-2 duration-300">
         {isBackendError && (
-          <ConnectionAlert isOrchestrated={isOrchestrated} className="mb-6" />
+          <ConnectionAlert hasLastKnownStatus={hasLastKnownStatus} className="mb-6" />
         )}
         <Card className="border-primary/30 bg-primary/5">
           <CardContent className="pt-6">
@@ -155,9 +156,11 @@ export function ConfigurationTab() {
                     No configuration found. Run the setup wizard to configure your mining client.
                   </p>
                 </div>
-                <Button onClick={() => navigate('/setup')}>
-                  Go to Setup
-                </Button>
+                {capabilities.setup && (
+                  <Button onClick={() => navigate('/setup')}>
+                    Go to Setup
+                  </Button>
+                )}
               </div>
             </div>
           </CardContent>
@@ -166,12 +169,12 @@ export function ConfigurationTab() {
     );
   }
 
-  if (loading || !config) {
+  if (capabilities.settings && (loading || !config)) {
     return <div className="text-center text-muted-foreground py-8">Loading configuration...</div>;
   }
 
-  const activeMiningMode = config.miningMode ?? statusMiningMode;
-  const activeMode = config.mode ?? statusMode;
+  const activeMiningMode = config?.miningMode ?? statusMiningMode;
+  const activeMode = config?.mode ?? statusMode;
   const isJdMode = activeMode === 'jd';
   const isSoloMode = activeMiningMode === 'solo';
   const isSovereignSolo = isSoloMode && isJdMode;
@@ -179,7 +182,7 @@ export function ConfigurationTab() {
   return (
     <div className="space-y-6 animate-in slide-in-from-left-2 duration-300">
       {isBackendError && (
-        <ConnectionAlert isOrchestrated={isOrchestrated} className="mb-6" />
+        <ConnectionAlert hasLastKnownStatus={hasLastKnownStatus} className="mb-6" />
       )}
       {/* Status Banner */}
       <Card className={isRunning ? 'border-green-500/30 bg-green-500/5' : isDegraded ? 'border-amber-500/30 bg-amber-500/5' : 'border-muted'}>
@@ -195,49 +198,51 @@ export function ConfigurationTab() {
                 </p>
               </div>
             </div>
-            <div className="flex flex-wrap gap-2 sm:flex-nowrap sm:justify-end">
-              {isRunning || isDegraded ? (
-                <>
+            {capabilities.lifecycle && (
+              <div className="flex flex-wrap gap-2 sm:flex-nowrap sm:justify-end">
+                {isRunning || isDegraded ? (
+                  <>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={handleRestart}
+                      disabled={isStoppingOrRestarting || isBackendError}
+                    >
+                      {isStoppingOrRestarting ? (
+                        <><Loader2 className="mr-2 h-4 w-4 animate-spin" /> Restarting...</>
+                      ) : (
+                        <><RotateCw className="mr-2 h-4 w-4" /> Restart</>
+                      )}
+                    </Button>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={handleStop}
+                      disabled={isStoppingOrRestarting || isBackendError}
+                    >
+                      {isStoppingOrRestarting ? (
+                        <><Loader2 className="mr-2 h-4 w-4 animate-spin" /> Stopping...</>
+                      ) : (
+                        <><StopCircle className="mr-2 h-4 w-4" /> Stop</>
+                      )}
+                    </Button>
+                  </>
+                ) : (
                   <Button
-                    variant="outline"
                     size="sm"
                     onClick={handleRestart}
-                    disabled={isStoppingOrRestarting || isBackendError}
+                    disabled={isStoppingOrRestarting || !!dockerError || isBackendError}
+                    className="w-full sm:w-auto"
                   >
                     {isStoppingOrRestarting ? (
-                      <><Loader2 className="mr-2 h-4 w-4 animate-spin" /> Restarting...</>
+                      <><Loader2 className="mr-2 h-4 w-4 animate-spin" /> Starting...</>
                     ) : (
-                      <><RotateCw className="mr-2 h-4 w-4" /> Restart</>
+                      'Start Services'
                     )}
                   </Button>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={handleStop}
-                    disabled={isStoppingOrRestarting || isBackendError}
-                  >
-                    {isStoppingOrRestarting ? (
-                      <><Loader2 className="mr-2 h-4 w-4 animate-spin" /> Stopping...</>
-                    ) : (
-                      <><StopCircle className="mr-2 h-4 w-4" /> Stop</>
-                    )}
-                  </Button>
-                </>
-              ) : (
-                <Button
-                  size="sm"
-                  onClick={handleRestart}
-                  disabled={isStoppingOrRestarting || !!dockerError || isBackendError}
-                  className="w-full sm:w-auto"
-                >
-                  {isStoppingOrRestarting ? (
-                    <><Loader2 className="mr-2 h-4 w-4 animate-spin" /> Starting...</>
-                  ) : (
-                    'Start Services'
-                  )}
-                </Button>
-              )}
-            </div>
+                )}
+              </div>
+            )}
           </div>
         </CardContent>
       </Card>
@@ -260,7 +265,7 @@ export function ConfigurationTab() {
                   {stopError?.message || restartError?.message || setupError?.message || 'Operation failed'}
                 </p>
               </div>
-              {isBitcoinSocketError(stopError || restartError || setupError) && (
+              {capabilities.setup && isBitcoinSocketError(stopError || restartError || setupError) && (
                 <Button
                   type="button"
                   size="sm"
@@ -289,41 +294,45 @@ export function ConfigurationTab() {
       )}
 
       {/* Current Configuration */}
-      <Card>
-        <CardHeader>
-          <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-            <div className="min-w-0 space-y-1.5">
-              <CardTitle>Current Configuration</CardTitle>
-              <CardDescription>Your active mining client setup. Click the edit icon to change a setting.</CardDescription>
+      {capabilities.settings && config && (
+        <Card>
+          <CardHeader>
+            <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+              <div className="min-w-0 space-y-1.5">
+                <CardTitle>Current Configuration</CardTitle>
+                <CardDescription>Your active mining client setup. Click the edit icon to change a setting.</CardDescription>
+              </div>
+              {capabilities.setup && (
+                <div className="flex w-full flex-wrap gap-2 sm:w-auto sm:flex-nowrap sm:justify-end">
+                  <Button variant="outline" onClick={handleReconfigure} className="flex-1 sm:flex-none">
+                    Reconfigure
+                  </Button>
+                  <Button
+                    variant="outline"
+                    onClick={() => setIsResetDialogOpen(true)}
+                    className="flex-1 sm:flex-none"
+                  >
+                    <Trash2 className="mr-2 h-4 w-4" />
+                    Reset
+                  </Button>
+                </div>
+              )}
             </div>
-            <div className="flex w-full flex-wrap gap-2 sm:w-auto sm:flex-nowrap sm:justify-end">
-              <Button variant="outline" onClick={handleReconfigure} className="flex-1 sm:flex-none">
-                Reconfigure
-              </Button>
-              <Button
-                variant="outline"
-                onClick={() => setIsResetDialogOpen(true)}
-                className="flex-1 sm:flex-none"
-              >
-                <Trash2 className="mr-2 h-4 w-4" />
-                Reset
-              </Button>
-            </div>
-          </div>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          <ConfigurationEditor
-            config={config}
-            onSave={saveConfig}
-            onSetupRequired={() => navigate('/setup')}
-            isSaving={isSettingUp}
-            saveLabel="Save & Restart"
-            fallbackMiningMode={statusMiningMode}
-            fallbackMode={statusMode}
-            activePoolIndex={isRunning || isDegraded ? activePoolIndex : null}
-          />
-        </CardContent>
-      </Card>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <ConfigurationEditor
+              config={config}
+              onSave={saveConfig}
+              onSetupRequired={() => navigate('/setup')}
+              isSaving={isSettingUp}
+              saveLabel="Save & Restart"
+              fallbackMiningMode={statusMiningMode}
+              fallbackMode={statusMode}
+              activePoolIndex={isRunning || isDegraded ? activePoolIndex : null}
+            />
+          </CardContent>
+        </Card>
+      )}
 
       {isResetDialogOpen && (
         <ResetConfigurationDialog

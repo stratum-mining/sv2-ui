@@ -74,13 +74,13 @@ test('skips missing containers while collecting diagnostics', async () => {
   assert.equal(response.partial, true);
 });
 
-test('reports a JDC that stopped before the Translator was started, once the start is over', async () => {
-  // As JDC logs a node that refuses the version request: it stops within a
-  // second, so the start gives up before it creates the Translator.
+test('reports what the log of JDC holds while there is no Translator container, once the start is over', async () => {
+  // A start that gives up after JDC leaves a JDC container and no Translator
+  // one. JDC's log is then all there is to read, and nothing is missing.
   const jdcLine: ContainerLogLine = {
     ...SAMPLE_JDC_LINE,
     message:
-      'ERROR jd_client_sv2::template_receiver::bitcoin_core: Failed to create BitcoinCoreToSv2: VersionDetection { details: "Failed: getnetworkinfo did not tell the version (does -rpcwhitelist allow it to the empty user name?): null" }',
+      'ERROR bitcoin_core_sv2::unix_capnp::v32x::template_distribution_protocol::monitors: Failed to handle submit solution: FailedToSubmitSolution',
   };
   const readLogs = async (container: LogContainerRole) => {
     if (container === 'translator') {
@@ -95,7 +95,7 @@ test('reports a JDC that stopped before the Translator was started, once the sta
 
   assert.equal(during.partial, true);
   assert.equal(after.partial, false);
-  assert.deepEqual(after.diagnostics.map(({ code }) => code), ['jdc-bitcoin-core-version-refused']);
+  assert.deepEqual(after.diagnostics.map(({ code }) => code), ['jdc-block-submission-failed']);
 });
 
 test('does not report a fully stopped stack as partial', async () => {

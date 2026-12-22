@@ -59,6 +59,7 @@ import { isRegtestEnabled } from './networks.js';
 import { createMergedLogWriter } from './logs/merge.js';
 import { CONTAINER_LOG_EXPORT_MAX_BYTES } from './logs/export.js';
 import { getLogDiagnostics, getLogStreams, readCollatedLogLines } from './logs/diagnostics.js';
+import { bitcoinCoreDiagnostic } from './logs/bitcoin-core.js';
 import { evaluateDiagnosisPolicy } from './logs/parsers.js';
 import type { DiagnosisRetryDecision } from './logs/parsers.js';
 import { ActivePoolTracker } from './active-pool.js';
@@ -321,7 +322,7 @@ function configuredPools(data: SetupData): PoolConfig[] {
 async function reconcileAndStartStack(prepared: Extract<PreparedServiceConfig, { kind: 'ready' }>): Promise<void> {
   // Preparation happens before disrupting an active stack. If saved input
   // needs review, callers return that guidance without causing downtime.
-  await stopStack();
+  await stopMiningStack();
   // What was observed about the previous stack's Translator says nothing about
   // the next one. Kept, the time it spent without an upstream would count
   // against a stack that has just started, and report it as failing at once.
@@ -362,6 +363,16 @@ function stackBusyResponse() {
 let jdcObservation: JdcObservation | null = null;
 
 /**
+ * Stops the stack. What its JDC said goes with it: the next JDC is another
+ * container, and a banner about the node must not outlive the JDC that told
+ * of it.
+ */
+async function stopMiningStack(): Promise<void> {
+  await stopStack();
+  jdcObservation = null;
+}
+
+/**
  * The stack's containers, with a JDC that cannot reach Bitcoin Core counted as
  * stopped (see `withJdcWithoutNodeStopped`). Everything that decides whether
  * mining runs, or whether to restart it, has to look at the stack this way.
@@ -376,7 +387,7 @@ const autoStart = new AutoStartReconciler({
   prepareServiceConfig,
   getServiceConfigDrift,
   reconcileServiceConfigFiles,
-  stopStack,
+  stopStack: stopMiningStack,
   startStack,
   saveState,
   getBitcoinSocketStartupError,
@@ -682,7 +693,7 @@ function dockerMiningStack(): MiningStack {
 
       console.log(`\n${signal} received. Stopping mining containers...`);
       try {
-        await stopStack();
+        await stopMiningStack();
         console.log('Mining containers stopped.');
       } catch {
         // Docker may not be available, that's fine
@@ -1089,6 +1100,12 @@ app.get('/api/logs/diagnostics', requireAnyCapability('diagnostics'), async (_re
       undefined,
       () => stackBusyReason !== null,
     );
+    // What keeps JDC from getting templates from Bitcoin Core is not in the
+    // logs: JDC says it itself, and the banner follows what it said last.
+    const bitcoinCore = jdcObservation
+      ? bitcoinCoreDiagnostic(jdcObservation.state, jdcObservation.since, Date.now())
+      : null;
+    if (bitcoinCore) response.diagnostics.unshift(bitcoinCore);
     res.json(response);
   } catch (error) {
     console.error('Log diagnostics error:', error);
@@ -1275,7 +1292,7 @@ app.post('/api/stop', requireAnyCapability('lifecycle'), async (_req, res) => {
       console.error('Saved setup error while stopping services:', error.message);
     }
 
-    await stopStack();
+    await stopMiningStack();
     res.json({ success: true });
   } catch (error) {
     console.error('Stop error:', error);
@@ -1390,7 +1407,7 @@ app.post('/api/reset', requireAnyCapability('setup'), async (req, res) => {
     giveAttemptBack();
 
     // Stop containers first
-    await stopStack();
+    await stopMiningStack();
     // Reset is the explicit recovery action, including for unreadable setup.
     // A host-provisioned credential is owned by the host and only rewritten on
     // startup, so deleting it here would lock the operator out until restart.
@@ -1853,7 +1870,7 @@ async function recoverTranslator(): Promise<void> {
     const observed = await getStackStatus(state.mode);
     const jdcUrl = stackConfig.jdcMonitoringUrl;
     jdcObservation = jdcUrl
-      ? await observeJdc(state.mode, observed, () => readAppState(jdcUrl))
+      ? await observeJdc(state.mode, observed, () => readAppState(jdcUrl), jdcObservation, Date.now())
       : null;
     const containers = withJdcWithoutNodeStopped(observed, jdcObservation);
     const stopped = isOnlyTranslatorStopped(state.mode, containers);

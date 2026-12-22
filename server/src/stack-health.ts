@@ -44,19 +44,30 @@ export function isDegraded(
 export interface JdcObservation {
   containerId: string;
   state: MiningAppState;
+  /** When this container was first seen in this state, in milliseconds. */
+  since: number;
 }
 
 /**
  * Asks the JDC of a JD stack what it says about itself. Null when JDC is not
  * up or not part of the stack: it is not asked then.
+ *
+ * `previous` is what the last call returned. A container that still gives the
+ * same reason keeps the time it was first seen with it, whatever the words it
+ * now has for it.
  */
 export async function observeJdc(
   mode: StackMode,
   containers: StackContainers,
   readJdcState: () => Promise<MiningAppState>,
+  previous: JdcObservation | null,
+  now: number,
 ): Promise<JdcObservation | null> {
   if (mode !== 'jd' || !containers.jdc || !isUp(containers.jdc.status)) return null;
-  return { containerId: containers.jdc.id, state: await readJdcState() };
+  const state = await readJdcState();
+  const unchanged = previous !== null && previous.containerId === containers.jdc.id &&
+    previous.state.kind === state.kind && previous.state.reason === state.reason;
+  return { containerId: containers.jdc.id, state, since: unchanged ? previous.since : now };
 }
 
 /**

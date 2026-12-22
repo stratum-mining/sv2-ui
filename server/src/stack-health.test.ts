@@ -77,23 +77,39 @@ const JDC_WITHOUT_NODE: MiningAppState = {
 
 test('the JDC of a JD stack is asked what it says about itself', async () => {
   assert.deepEqual(
-    await observeJdc('jd', up, async () => JDC_WITHOUT_NODE),
-    { containerId: 'sv2-jdc', state: JDC_WITHOUT_NODE },
+    await observeJdc('jd', up, async () => JDC_WITHOUT_NODE, null, 1_000),
+    { containerId: 'sv2-jdc', state: JDC_WITHOUT_NODE, since: 1_000 },
   );
-  assert.deepEqual(await observeJdc('jd', up, async () => JDC_READY), { containerId: 'sv2-jdc', state: JDC_READY });
+  assert.deepEqual(
+    await observeJdc('jd', up, async () => JDC_READY, null, 1_000),
+    { containerId: 'sv2-jdc', state: JDC_READY, since: 1_000 },
+  );
+});
+
+test('a JDC that still gives the same reason keeps the time it was first seen with it', async () => {
+  const first = await observeJdc('jd', up, async () => JDC_WITHOUT_NODE, null, 1_000);
+  // JDC words each failed attempt at the node on its own.
+  const reworded = { ...JDC_WITHOUT_NODE, message: 'Lost the connection to Bitcoin Core' };
+  const second = await observeJdc('jd', up, async () => reworded, first, 6_000);
+  assert.deepEqual(second, { containerId: 'sv2-jdc', state: reworded, since: 1_000 });
+
+  // Another reason, or another container, starts the time again.
+  assert.equal((await observeJdc('jd', up, async () => JDC_READY, second, 11_000))?.since, 11_000);
+  const recreated = { ...up, jdc: container('the-next-jdc', 'starting') };
+  assert.equal((await observeJdc('jd', recreated, async () => reworded, second, 11_000))?.since, 11_000);
 });
 
 test('JDC is not asked when it is not up or not part of the stack', async () => {
   const neverAsked = async (): Promise<MiningAppState> => {
     throw new Error('JDC must not be asked');
   };
-  assert.equal(await observeJdc('no-jd', { translator: up.translator, jdc: null }, neverAsked), null);
-  assert.equal(await observeJdc('jd', { ...up, jdc: container('sv2-jdc', 'stopped') }, neverAsked), null);
-  assert.equal(await observeJdc('jd', { ...up, jdc: null }, neverAsked), null);
+  assert.equal(await observeJdc('no-jd', { translator: up.translator, jdc: null }, neverAsked, null, 0), null);
+  assert.equal(await observeJdc('jd', { ...up, jdc: container('sv2-jdc', 'stopped') }, neverAsked, null, 0), null);
+  assert.equal(await observeJdc('jd', { ...up, jdc: null }, neverAsked, null, 0), null);
 });
 
 test('a JDC that cannot reach Bitcoin Core is treated like one that stopped', () => {
-  const seen = withJdcWithoutNodeStopped(up, { containerId: 'sv2-jdc', state: JDC_WITHOUT_NODE });
+  const seen = withJdcWithoutNodeStopped(up, { containerId: 'sv2-jdc', state: JDC_WITHOUT_NODE, since: 0 });
   assert.equal(seen.jdc?.status, 'stopped');
   assert.equal(seen.translator, up.translator);
   // Mining is not running, not just waiting for the Translator, and the whole
@@ -115,12 +131,12 @@ test('only the lost node counts, not another reason for which JDC is not mining'
     { kind: 'unreachable', reason: null, message: null },
   ];
   for (const state of states) {
-    assert.equal(withJdcWithoutNodeStopped(up, { containerId: 'sv2-jdc', state }), up, state.reason ?? state.kind);
+    assert.equal(withJdcWithoutNodeStopped(up, { containerId: 'sv2-jdc', state, since: 0 }), up, state.reason ?? state.kind);
   }
 });
 
 test('what one JDC container said is not held against the next one', () => {
-  const before = { containerId: 'the-jdc-before-the-restart', state: JDC_WITHOUT_NODE };
+  const before = { containerId: 'the-jdc-before-the-restart', state: JDC_WITHOUT_NODE, since: 0 };
   assert.equal(withJdcWithoutNodeStopped(up, before), up);
   assert.equal(withJdcWithoutNodeStopped(up, null), up);
 });

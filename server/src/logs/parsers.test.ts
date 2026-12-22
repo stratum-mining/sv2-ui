@@ -3,10 +3,6 @@ import test from 'node:test';
 
 import {
   unknownUserParser,
-  jdcBitcoinCoreDisconnectedParser,
-  jdcBitcoinCoreInitialBlockDownloadParser,
-  jdcBitcoinCoreUnsupportedVersionParser,
-  jdcBitcoinCoreVersionRefusedParser,
   jdcBlockSubmissionFailedParser,
   evaluateDiagnosisPolicy,
   getAutoRetryPolicy,
@@ -27,17 +23,6 @@ function createLogLine(
     raw: `2026-04-17T18:30:43.174887Z ERROR ${message}`,
   };
 }
-
-// What JDC logs when it cannot work out the version of the node it connects to.
-// The last two were captured from a JDC built from sv2-apps 008ab51 against
-// Bitcoin Core 32.1; the first is how the same error type prints for a node
-// newer than any JDC supports.
-const UNSUPPORTED_VERSION =
-  'ERROR jd_client_sv2::template_receiver::bitcoin_core: Failed to create BitcoinCoreToSv2: UnsupportedVersion { major: 33 }';
-const VERSION_REFUSED =
-  'ERROR jd_client_sv2::template_receiver::bitcoin_core: Failed to create BitcoinCoreToSv2: VersionDetection { details: "Failed: getnetworkinfo did not tell the version (does -rpcwhitelist allow it to the empty user name?): null" }';
-const VERSION_DETECTION_DISCONNECTED =
-  'ERROR jd_client_sv2::template_receiver::bitcoin_core: Failed to create BitcoinCoreToSv2: VersionDetection { details: "Disconnected: Bitcoin Core closed the connection" }';
 
 const SAMPLE_TRANSLATOR_LINE = (message: string): ContainerLogLine => ({
   container: 'translator',
@@ -92,203 +77,6 @@ test('unknownUserParser returns null when wrong container', () => {
   ];
 
   const result = unknownUserParser(lines);
-
-  assert.equal(result, null);
-});
-
-test('jdcBitcoinCoreDisconnectedParser matches CapnpError Disconnected', () => {
-  const lines = [
-    createLogLine(
-      'jdc',
-      'jd_client_sv2::template_receiver::bitcoin_core: Failed to create BitcoinCoreToSv2: Initialization { version: V31X, protocol: TDP, details: "CapnpError(Error { kind: Disconnected, extra: \\"Peer disconnected.\\" })" }'
-    ),
-  ];
-
-  const result = jdcBitcoinCoreDisconnectedParser(lines);
-
-  assert.ok(result !== null);
-  assert.equal(result?.code, 'jdc-bitcoin-core-disconnected');
-  assert.equal(result?.severity, 'error');
-  assert.equal(result?.title, 'Bitcoin Core stopped running');
-  assert.deepEqual(result?.containers, ['jdc']);
-  assert.equal(result?.evidence.length, 1);
-});
-
-test('jdcBitcoinCoreDisconnectedParser matches Disconnected Peer disconnected', () => {
-  const lines = [
-    createLogLine(
-      'jdc',
-      'bitcoin_core_sv2::template_distribution_protocol::monitors: Failed to get response: Disconnected: Peer disconnected.'
-    ),
-  ];
-
-  const result = jdcBitcoinCoreDisconnectedParser(lines);
-
-  assert.ok(result !== null);
-  assert.equal(result?.code, 'jdc-bitcoin-core-disconnected');
-  assert.equal(result?.severity, 'error');
-});
-
-test('jdcBitcoinCoreDisconnectedParser matches CannotConnectToUnixSocket', () => {
-  const lines = [
-    createLogLine(
-      'jdc',
-      'jd_client_sv2::template_receiver::bitcoin_core: Failed to create BitcoinCoreToSv2: CannotConnectToUnixSocket("/root/.bitcoin/node.sock", "Connection refused (os error 111)")'
-    ),
-  ];
-
-  const result = jdcBitcoinCoreDisconnectedParser(lines);
-
-  assert.ok(result !== null);
-  assert.equal(result?.code, 'jdc-bitcoin-core-disconnected');
-  assert.equal(result?.severity, 'error');
-});
-
-test('jdcBitcoinCoreDisconnectedParser matches a node that goes away while JDC asks for its version', () => {
-  const result = jdcBitcoinCoreDisconnectedParser([createLogLine('jdc', VERSION_DETECTION_DISCONNECTED)]);
-
-  assert.equal(result?.code, 'jdc-bitcoin-core-disconnected');
-});
-
-test('jdcBitcoinCoreDisconnectedParser returns null when no match', () => {
-  const lines = [
-    createLogLine('jdc', 'Some other error message'),
-  ];
-
-  const result = jdcBitcoinCoreDisconnectedParser(lines);
-
-  assert.equal(result, null);
-});
-
-test('jdcBitcoinCoreDisconnectedParser returns null when wrong container', () => {
-  const lines = [
-    createLogLine(
-      'translator',
-      'Failed to create BitcoinCoreToSv2: CannotConnectToUnixSocket("/root/.bitcoin/node.sock", "Connection refused (os error 111)")'
-    ),
-  ];
-
-  const result = jdcBitcoinCoreDisconnectedParser(lines);
-
-  assert.equal(result, null);
-});
-
-test('jdcBitcoinCoreDisconnectedParser collects multiple matches', () => {
-  const lines = [
-    createLogLine(
-      'jdc',
-      'jd_client_sv2::template_receiver::bitcoin_core: Failed to create BitcoinCoreToSv2: Initialization { version: V31X, protocol: TDP, details: "CapnpError(Error { kind: Disconnected, extra: \\"Peer disconnected.\\" })" }'
-    ),
-    createLogLine(
-      'jdc',
-      'bitcoin_core_sv2::template_distribution_protocol::monitors: Failed to get response: Disconnected: Peer disconnected.'
-    ),
-  ];
-
-  const result = jdcBitcoinCoreDisconnectedParser(lines);
-
-  assert.ok(result !== null);
-  assert.equal(result?.evidence.length, 2);
-});
-
-test('jdcBitcoinCoreInitialBlockDownloadParser matches IBD warning', () => {
-  const lines = [
-    createLogLine(
-      'jdc',
-      'WARN jd_client_sv2::channel_manager: Waiting for initial template and prevhash from Template Provider...'
-    ),
-    createLogLine(
-      'jdc',
-      'WARN jd_client_sv2::channel_manager: Is the Bitcoin node undergoing IBD?'
-    ),
-  ];
-
-  const result = jdcBitcoinCoreInitialBlockDownloadParser(lines);
-
-  assert.ok(result !== null);
-  assert.equal(result?.code, 'jdc-bitcoin-core-initial-block-download');
-  assert.equal(result?.severity, 'error');
-  assert.equal(result?.title, 'Bitcoin Core is still syncing');
-  assert.deepEqual(result?.containers, ['jdc']);
-  assert.equal(result?.evidence.length, 2);
-});
-
-test('jdcBitcoinCoreInitialBlockDownloadParser requires explicit IBD hint', () => {
-  const lines = [
-    createLogLine(
-      'jdc',
-      'WARN jd_client_sv2::channel_manager: Waiting for initial template and prevhash from Template Provider...'
-    ),
-  ];
-
-  const result = jdcBitcoinCoreInitialBlockDownloadParser(lines);
-
-  assert.equal(result, null);
-});
-
-test('jdcBitcoinCoreInitialBlockDownloadParser clears stale IBD after readiness', () => {
-  const lines = [
-    createLogLine(
-      'jdc',
-      'WARN jd_client_sv2::channel_manager: Waiting for initial template and prevhash from Template Provider...'
-    ),
-    createLogLine(
-      'jdc',
-      'WARN jd_client_sv2::channel_manager: Is the Bitcoin node undergoing IBD?'
-    ),
-    createLogLine(
-      'jdc',
-      'INFO jd_client_sv2::channel_manager: Required template data received, ready to accept connections'
-    ),
-  ];
-
-  const result = jdcBitcoinCoreInitialBlockDownloadParser(lines);
-
-  assert.equal(result, null);
-});
-
-test('jdcBitcoinCoreInitialBlockDownloadParser reappears after newer IBD hint', () => {
-  const lines = [
-    createLogLine(
-      'jdc',
-      'WARN jd_client_sv2::channel_manager: Is the Bitcoin node undergoing IBD?'
-    ),
-    createLogLine(
-      'jdc',
-      'INFO jd_client_sv2::channel_manager: Required template data received, ready to accept connections'
-    ),
-    createLogLine(
-      'jdc',
-      'WARN jd_client_sv2::channel_manager: Waiting for initial template and prevhash from Template Provider...'
-    ),
-    createLogLine(
-      'jdc',
-      'WARN jd_client_sv2::channel_manager: Is the Bitcoin node undergoing IBD?'
-    ),
-  ];
-
-  const result = jdcBitcoinCoreInitialBlockDownloadParser(lines);
-
-  assert.ok(result !== null);
-  assert.equal(result?.code, 'jdc-bitcoin-core-initial-block-download');
-  assert.equal(result?.evidence.length, 2);
-  assert.ok(
-    result?.evidence.every((item) =>
-      item.line.includes('Waiting for initial template') ||
-      item.line.includes('Is the Bitcoin node undergoing IBD?')
-    )
-  );
-});
-
-test('jdcBitcoinCoreInitialBlockDownloadParser returns null when wrong container', () => {
-  const lines = [
-    createLogLine(
-      'translator',
-      'WARN jd_client_sv2::channel_manager: Is the Bitcoin node undergoing IBD?'
-    ),
-  ];
-
-  const result = jdcBitcoinCoreInitialBlockDownloadParser(lines);
 
   assert.equal(result, null);
 });
@@ -350,105 +138,6 @@ test('jdcBlockSubmissionFailedParser ignores a healthy JDC', () => {
 
 test('a failed block submission does not pause auto-start', () => {
   assert.equal(getAutoRetryPolicy('jdc-block-submission-failed'), 'retry');
-});
-
-test('jdcBitcoinCoreUnsupportedVersionParser names the version JDC found on the node', () => {
-  const result = jdcBitcoinCoreUnsupportedVersionParser([createLogLine('jdc', UNSUPPORTED_VERSION)]);
-
-  assert.equal(result?.code, 'jdc-bitcoin-core-unsupported-version');
-  assert.equal(result?.severity, 'error');
-  assert.equal(
-    result?.message,
-    'Your node runs Bitcoin Core 33.x, and this version of SV2 UI supports 30.x, 31.x, or 32.x.',
-  );
-  assert.deepEqual(result?.containers, ['jdc']);
-  assert.equal(result?.evidence.length, 1);
-});
-
-test('jdcBitcoinCoreVersionRefusedParser matches a node that does not answer getnetworkinfo', () => {
-  const result = jdcBitcoinCoreVersionRefusedParser([createLogLine('jdc', VERSION_REFUSED)]);
-
-  assert.equal(result?.code, 'jdc-bitcoin-core-version-refused');
-  assert.equal(result?.severity, 'error');
-  assert.match(result?.recommendation ?? '', /rpcwhitelist=:getnetworkinfo/);
-  assert.equal(result?.evidence.length, 1);
-});
-
-test('each failure of the version detection gets its own diagnostic', () => {
-  const codes = (message: string) =>
-    collectDiagnostics([createLogLine('jdc', message)], 'jd').map(({ code }) => code);
-
-  assert.deepEqual(codes(UNSUPPORTED_VERSION), ['jdc-bitcoin-core-unsupported-version']);
-  assert.deepEqual(codes(VERSION_REFUSED), ['jdc-bitcoin-core-version-refused']);
-  assert.deepEqual(codes(VERSION_DETECTION_DISCONNECTED), ['jdc-bitcoin-core-disconnected']);
-  assert.deepEqual(collectDiagnostics([createLogLine('translator', UNSUPPORTED_VERSION)], 'jd'), []);
-});
-
-test('a JDC that never reached the node is not reported as waiting for a syncing node', () => {
-  // JDC logs the hint whether or not it has connected, so every start that
-  // fails has it: before the error in solo mode, and after it with a pool,
-  // where JDC goes on to its solo fallback while it shuts down.
-  const hint = [
-    createLogLine('jdc', 'WARN jd_client_sv2::channel_manager: Waiting for initial template and prevhash from Template Provider...'),
-    createLogLine('jdc', 'WARN jd_client_sv2::channel_manager: Is the Bitcoin node undergoing IBD?'),
-  ];
-  const failure = [
-    createLogLine('jdc', VERSION_REFUSED),
-    createLogLine('jdc', 'INFO jd_client_sv2::jdc_runtime: Shutdown requested while connecting to an upstream'),
-    createLogLine('jdc', 'ERROR jd_client_sv2::jdc_runtime: Failed to initialize upstream: CouldNotInitiateSystem'),
-    createLogLine('jdc', 'INFO jd_client_sv2::jdc_runtime: Upstream initialization failed; falling back to solo mining mode'),
-  ];
-
-  for (const lines of [[...hint, ...failure], [...failure, ...hint]]) {
-    assert.equal(jdcBitcoinCoreInitialBlockDownloadParser(lines), null);
-    assert.deepEqual(
-      collectDiagnostics(lines, 'jd').map(({ code }) => code),
-      ['jdc-bitcoin-core-version-refused'],
-    );
-  }
-});
-
-test('collectDiagnostics includes Bitcoin Core IBD diagnostics', () => {
-  const lines = [
-    createLogLine(
-      'jdc',
-      'WARN jd_client_sv2::channel_manager: Waiting for initial template and prevhash from Template Provider...'
-    ),
-    createLogLine(
-      'jdc',
-      'WARN jd_client_sv2::channel_manager: Is the Bitcoin node undergoing IBD?'
-    ),
-  ];
-
-  const diagnostics = collectDiagnostics(lines);
-
-  assert.equal(diagnostics.length, 1);
-  assert.equal(diagnostics[0]?.code, 'jdc-bitcoin-core-initial-block-download');
-  assert.equal(
-    diagnostics[0]?.message,
-    'Your Bitcoin Core node is in initial block download, so it cannot provide block templates yet.'
-  );
-});
-
-test('collectDiagnostics clears stale Bitcoin Core IBD diagnostics after readiness', () => {
-  const lines = [
-    createLogLine(
-      'jdc',
-      'WARN jd_client_sv2::channel_manager: Waiting for initial template and prevhash from Template Provider...'
-    ),
-    createLogLine(
-      'jdc',
-      'WARN jd_client_sv2::channel_manager: Is the Bitcoin node undergoing IBD?'
-    ),
-    createLogLine(
-      'jdc',
-      'INFO jd_client_sv2::channel_manager: Required template data received, ready to accept connections'
-    ),
-  ];
-
-  const diagnostics = collectDiagnostics(lines);
-
-  assert.equal(diagnostics.length, 0);
 });
 
 test('invalidCertificateParser: detects InvalidCertificate in translator', () => {
@@ -614,18 +303,16 @@ test('getAutoRetryPolicy: fatal config-bound scenarios never auto-restart', () =
 });
 
 test('getAutoRetryPolicy: scenarios that may clear on their own retry', () => {
-  assert.equal(getAutoRetryPolicy('jdc-bitcoin-core-disconnected'), 'retry');
   assert.equal(getAutoRetryPolicy('invalid-certificate'), 'retry');
-  assert.equal(getAutoRetryPolicy('jdc-bitcoin-core-initial-block-download'), 'retry');
-  // Fixed on the node, which nothing in sv2-ui follows with a restart.
-  assert.equal(getAutoRetryPolicy('jdc-bitcoin-core-unsupported-version'), 'retry');
-  assert.equal(getAutoRetryPolicy('jdc-bitcoin-core-version-refused'), 'retry');
   // A downstream miner connecting is what clears this no-JD-only failure.
   assert.equal(getAutoRetryPolicy('upstream-closed-before-channel'), 'retry');
 });
 
 test('getAutoRetryPolicy: unknown codes have no policy', () => {
   assert.equal(getAutoRetryPolicy('not-a-real-code'), null);
+  // Read from what JDC says about itself, not from its log, so a stack that
+  // stopped over the node has nothing in its logs to pause the restart for.
+  assert.equal(getAutoRetryPolicy('jdc-bitcoin-core-disconnected'), null);
 });
 
 test('every registered parser declares an autoRetry policy', () => {
@@ -671,19 +358,6 @@ test('evaluateDiagnosisPolicy: a retry diagnosis proceeds so the caller can rest
   });
 });
 
-test('evaluateDiagnosisPolicy: a disconnected Bitcoin Core retries past the caller gate', () => {
-  const lines = [
-    SAMPLE_JDC_LINE(
-      'Failed to create BitcoinCoreToSv2: CapnpError(Error { kind: Disconnected, extra: "Peer disconnected" })'
-    ),
-  ];
-
-  assert.deepEqual(evaluateDiagnosisPolicy(lines), {
-    action: 'proceed',
-    codes: ['jdc-bitcoin-core-disconnected'],
-  });
-});
-
 test('evaluateDiagnosisPolicy: a no-JD-only diagnosis is ignored in JD mode', () => {
   const lines = [
     SAMPLE_TRANSLATOR_LINE(SETUP_SUCCESS),
@@ -704,7 +378,7 @@ test('evaluateDiagnosisPolicy: the most restrictive policy wins across codes', (
   const lines = [
     SAMPLE_TRANSLATOR_LINE('Connection refused, retrying'),
     SAMPLE_JDC_LINE(
-      'Failed to create BitcoinCoreToSv2: CapnpError(Error { kind: Disconnected, extra: "Peer disconnected" })'
+      'bitcoin_core_sv2::unix_capnp::v32x::template_distribution_protocol::monitors: Failed to handle submit solution: FailedToSubmitSolution'
     ),
     SAMPLE_TRANSLATOR_LINE(
       'OpenMiningChannelError(request_id: 1, error_code: unknown-user)'
@@ -713,7 +387,7 @@ test('evaluateDiagnosisPolicy: the most restrictive policy wins across codes', (
 
   assert.deepEqual(evaluateDiagnosisPolicy(lines), {
     action: 'pause',
-    codes: ['jdc-bitcoin-core-disconnected', 'unknown-user'],
+    codes: ['jdc-block-submission-failed', 'unknown-user'],
   });
 });
 

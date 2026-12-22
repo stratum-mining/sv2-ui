@@ -344,7 +344,9 @@ Release branches should pin all sv2-apps image tags in `shared/src/images.ts` be
 
 JD mode supports Bitcoin Core 30.x, 31.x and 32.x over IPC. JDC reads the node's major version every time it connects to it, so there is no version to choose, and a node that changes version is picked up when it comes back.
 
-On Bitcoin Core 32.x, JDC reads the version with the `getnetworkinfo` RPC, which it sends over the IPC socket under an empty user name. A node that sets `rpcwhitelist` has to allow that call with `rpcwhitelist=:getnetworkinfo`. Without it JDC stops, and the dashboard says why. It does the same for a node on a version it does not support.
+On Bitcoin Core 32.x, JDC reads the version with the `getnetworkinfo` RPC, which it sends over the IPC socket under an empty user name. A node that sets `rpcwhitelist` has to allow that call with `rpcwhitelist=:getnetworkinfo`. Without it JDC cannot mine, and the dashboard says why. It does the same for a node on a version it does not support.
+
+When JDC cannot reach the node, also after the node restarts, `sv2-ui` reports mining as stopped and starts it again, from new containers, once the node answers on its socket.
 
 The setup wizard still looks for a running node over RPC in the default data directories. It prefills the connection from the node it finds, and does not go on while that node is syncing or on an unsupported version. Starting mining does not need that RPC access.
 

@@ -63,8 +63,16 @@ import { evaluateDiagnosisPolicy } from './logs/parsers.js';
 import type { DiagnosisRetryDecision } from './logs/parsers.js';
 import { ActivePoolTracker } from './active-pool.js';
 import { AttemptLimiter } from './attempt-limiter.js';
-import { isDegraded, isOnlyTranslatorStopped, isStackRunning } from './stack-health.js';
+import {
+  isDegraded,
+  isOnlyTranslatorStopped,
+  isStackRunning,
+  observeJdc,
+  withJdcWithoutNodeStopped,
+  type JdcObservation,
+} from './stack-health.js';
 import { AutoStartReconciler } from './auto-start.js';
+import { readAppState } from './app-state.js';
 import { isTranslatorReady } from './translator-ready.js';
 import { TranslatorRecovery } from './translator-recovery.js';
 import {
@@ -350,9 +358,21 @@ function stackBusyResponse() {
   };
 }
 
+/** What the stack's JDC said about itself when it was last asked, null when it was not asked. */
+let jdcObservation: JdcObservation | null = null;
+
+/**
+ * The stack's containers, with a JDC that cannot reach Bitcoin Core counted as
+ * stopped (see `withJdcWithoutNodeStopped`). Everything that decides whether
+ * mining runs, or whether to restart it, has to look at the stack this way.
+ */
+async function getStackContainers(mode: SavedState['mode']): Promise<StatusResponse['containers']> {
+  return withJdcWithoutNodeStopped(await getStackStatus(mode), jdcObservation);
+}
+
 const autoStart = new AutoStartReconciler({
   loadState,
-  getStackStatus,
+  getStackStatus: getStackContainers,
   prepareServiceConfig,
   getServiceConfigDrift,
   reconcileServiceConfigFiles,
@@ -681,7 +701,7 @@ async function getDockerStackStatus(): Promise<StatusResponse> {
   let containers: StatusResponse['containers'] = { translator: null, jdc: null };
   let dockerError: string | null = null;
   try {
-    containers = await getStackStatus(state.mode);
+    containers = await getStackContainers(state.mode);
   } catch (error) {
     if (error instanceof DockerConnectionError) {
       dockerError = error.message;
@@ -1823,10 +1843,19 @@ async function recoverTranslator(): Promise<void> {
     const state = await loadState();
     if (!state.configured || !state.data || !state.shouldBeRunning || !state.mode) {
       translatorRecovery.observe({ kind: 'not-applicable' }, Date.now());
+      jdcObservation = null;
       return;
     }
 
-    const containers = await getStackStatus(state.mode);
+    // JDC is asked here because this runs every few seconds: one that lost the
+    // node has to count as stopped by the time the dashboard, Telegram and the
+    // auto-start reconciler look at the stack.
+    const observed = await getStackStatus(state.mode);
+    const jdcUrl = stackConfig.jdcMonitoringUrl;
+    jdcObservation = jdcUrl
+      ? await observeJdc(state.mode, observed, () => readAppState(jdcUrl))
+      : null;
+    const containers = withJdcWithoutNodeStopped(observed, jdcObservation);
     const stopped = isOnlyTranslatorStopped(state.mode, containers);
     if (!stopped && !isStackRunning(state.mode, containers)) {
       // More than the Translator is down: the auto-start reconciler restarts
@@ -1878,7 +1907,7 @@ async function recoverTranslator(): Promise<void> {
     if (!beginStackOperation('translator-restart')) return;
     try {
       // A manual stop or restart may have finished since the check above.
-      if (!isOnlyTranslatorStopped('jd', await getStackStatus('jd'))) return;
+      if (!isOnlyTranslatorStopped('jd', await getStackContainers('jd'))) return;
 
       translatorRecovery.recordRestart();
       console.log('Translator recovery: Translator stopped while JDC is running. Restarting Translator only...');

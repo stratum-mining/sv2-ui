@@ -109,6 +109,99 @@ docker run --rm --name sv2-ui -p 8080:8080 \
   stratumv2/sv2-ui:main
 ```
 
+## Running Without Docker
+
+By default `sv2-ui` starts Translator Proxy and JD Client itself, as Docker
+containers. When something else already runs them (StartOS, Docker Compose,
+systemd, Kubernetes), start `sv2-ui` with `SV2_UI_STACK=external`. It then only
+reads their monitoring APIs: it never contacts a Docker daemon, and it never
+starts, stops or restarts them, also not when it exits.
+
+```bash
+docker run --rm \
+  --name sv2-ui \
+  --network my-sv2-network \
+  -p 8080:8080 \
+  -e SV2_UI_STACK=external \
+  -e TRANSLATOR_MONITORING_URL=http://translator:9092 \
+  -e JDC_MONITORING_URL=http://jdc:9091 \
+  -v sv2-config:/app/data/config \
+  stratumv2/sv2-ui:main
+```
+
+Replace `translator` and `jdc` with the names or addresses of your services.
+With `--network host` on Linux they are `http://127.0.0.1:9092` and
+`http://127.0.0.1:9091`. The volume keeps the admin password and the Telegram
+settings.
+
+| Variable | Value |
+|---|---|
+| `SV2_UI_STACK` | `docker` (the default) or `external`. |
+| `TRANSLATOR_MONITORING_URL` | Required. The address of the Translator's monitoring API, without any `/api` path: `http://translator:9092`. |
+| `JDC_MONITORING_URL` | Optional. The address of JD Client's monitoring API, in the same form. Leave it out when there is no JD Client. |
+
+`sv2-ui` does not start when one of them is wrong: an unknown `SV2_UI_STACK`, a
+missing or malformed address, an address that holds an `/api` path, or an
+address given without `SV2_UI_STACK=external`.
+
+**Translator Proxy and JD Client must be from sv2-apps v0.10.0 or newer.** From
+that release on they say on `/api/v1/state` whether they are mining, which is
+what the dashboard goes by. An older one is reported as too old.
+
+To keep the first visitor from choosing the admin password, set it from the
+host: see [Host-Provisioned Admin Credentials](#host-provisioned-admin-credentials).
+`GET /api/health` answers without a login as soon as `sv2-ui` serves, and can be
+used as its health check. It says nothing about mining.
+
+### What the Dashboard Shows
+
+- **Mining is running** while the Translator says it is ready, which is while
+  it accepts miners. When it is not, the dashboard shows the reason the
+  Translator gives, for example that no upstream is configured. A Translator
+  that lost its pool is shown as reconnecting for two minutes and as offline
+  after that, and the Telegram start and stop alerts follow the same rule.
+- **A Translator that does not answer at all** is reported as stopped at once
+  when there is no JD Client, without the two minutes: `sv2-ui` cannot tell a
+  Translator that is down from a monitoring API it cannot reach. With JD
+  Client in use, it is shown as reconnecting first.
+- **JD Client is part of the setup** when `JDC_MONITORING_URL` is set and JD
+  Client serves at least one client, be it the Translator or a miner connected
+  to it directly. A JD Client that runs but that nothing connects to leaves
+  the dashboard on the Translator alone. One that was in use is taken out of
+  the picture once it has served no client for a minute while the Translator
+  is ready.
+- Without `JDC_MONITORING_URL`, miners connected directly to JD Client do not
+  appear.
+
+### What Is Not Available
+
+The server reports what it can do on `/api/status`, and each control and API
+route checks its own entry:
+
+| Capability | Controls and routes | With Docker | `SV2_UI_STACK=external` |
+|---|---|---|---|
+| `setup` | Setup wizard, Reset setup, Bitcoin node discovery and validation | On | Off |
+| `settings` | Settings > Configuration, **Point your miners to** | On | Off |
+| `lifecycle` | Start, Stop, Restart, restart of a Translator that stopped | On | Off |
+| `logs` | Settings > Logs and the log export | On | Off |
+| `diagnostics` | Pool in use, fallback pool and solo fallback, failure banners read from the logs, Telegram **Pool failover** alert | On | Off |
+
+So the dashboard does not show, until `sv2-apps` reports them on its monitoring
+API:
+
+- The pool in use, a switch to a fallback pool and the solo fallback, on the
+  dashboard and in Telegram (the **Pool failover** toggle is hidden). The block
+  found, best difficulty, start and stop, worker, rejected share and summary
+  messages still work.
+- The failure banners read from the container logs. The reason each
+  application gives for not mining takes their place.
+- **Point your miners to**: whoever runs the applications chooses their ports
+  and JD Client's keys.
+- The **Best Diff** column of the workers table, which is only right when the
+  Translator runs with `aggregate_channels = false`, something `sv2-ui` cannot
+  check here. The **Best Difficulty** tile still works.
+- The `sv2-apps` versions on the Support page.
+
 ## Development
 
 ```bash

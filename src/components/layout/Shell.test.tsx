@@ -243,15 +243,16 @@ test('keeps the fallback mark while the Translator reconnects', () => {
   assert.match(html, /SV1 reconnecting/);
 });
 
-test('says SV1 is offline immediately when sv2-ui does not manage service lifecycle', () => {
+test('a Translator that something else runs is shown as reconnecting first too', () => {
   const queryClient = new QueryClient();
-  const html = renderToStaticMarkup(
+  const render = (translatorFailing: boolean) => renderToStaticMarkup(
     <QueryClientProvider client={queryClient}>
       <Router ssrPath="/">
         <Shell
           connectionStatus="degraded"
           connectionLabel="Services online"
-          canManageLifecycle={false}
+          translatorFailing={translatorFailing}
+          logsInSettings={false}
         >
           <div>dashboard</div>
         </Shell>
@@ -259,7 +260,13 @@ test('says SV1 is offline immediately when sv2-ui does not manage service lifecy
     </QueryClientProvider>,
   );
 
-  assert.match(html, /Services online/);
-  assert.match(html, /SV1 offline/);
-  assert.doesNotMatch(html, /SV1 reconnecting/);
+  // It reconnects by itself whoever runs it, so the first minutes are not an outage.
+  assert.match(render(false), /Services online/);
+  assert.match(render(false), /SV1 reconnecting/);
+
+  const failing = render(true);
+  assert.match(failing, /SV1 offline/);
+  // Settings has no Logs tab without Docker.
+  assert.match(failing, /Check the Translator&#x27;s own logs\./);
+  assert.doesNotMatch(failing, /logs in Settings/);
 });

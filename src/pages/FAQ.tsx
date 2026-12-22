@@ -70,7 +70,7 @@ function SignedInFaq() {
       activePoolIndex={activePoolIndex ?? undefined}
       uptime={uptime}
       translatorFailing={headerTranslatorFailing}
-      canManageLifecycle={capabilities.lifecycle}
+      logsInSettings={capabilities.logs}
     >
       <FaqContent />
     </Shell>

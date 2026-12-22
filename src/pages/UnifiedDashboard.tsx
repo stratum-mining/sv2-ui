@@ -35,6 +35,7 @@ import { useAuth } from '@/hooks/useAuth';
 import { useSetupStatus } from '@/hooks/useSetupStatus';
 import { useConnectionStatus } from '@/hooks/useConnectionStatus';
 import { useLogDiagnostics } from '@/hooks/useLogDiagnostics';
+import { describeAppStates } from '@/lib/appStateNotices';
 import { clearDashboardClientState } from '@/lib/dashboardState';
 import { canShowWorkerBestDiff, sv1BestDiffByChannel, tileMetricEntries } from '@/lib/dashboardTileMetrics';
 import { getKnownPoolForConfig, getMovedPresetPools, hasSameEndpoint, withCurrentPresetEndpoints } from '@/lib/pools';
@@ -129,6 +130,7 @@ export function UnifiedDashboard() {
     poolName: configPoolName,
     configurationIssues,
     isBackendError,
+    appStates,
   } = useSetupStatus();
 
   // Header connection status (shared with Settings via hook)
@@ -177,6 +179,7 @@ export function UnifiedDashboard() {
       ? { address: activePoolAddress, port: activePoolPort, authority_public_key: activePoolAuthorityPublicKey }
       : undefined,
   )?.name ?? activePoolAddress ?? 'a fallback pool';
+  const appStateNotices = describeAppStates(appStates, isRunning);
   const showTranslatorFailing = translatorOutage && headerTranslatorFailing;
   const showTranslatorReconnecting = translatorOutage && !headerTranslatorFailing &&
     (degradedForSecs ?? 0) >= TRANSLATOR_BANNER_DELAY_SECS;
@@ -541,7 +544,7 @@ export function UnifiedDashboard() {
       activePoolIndex={activePoolIndex ?? undefined}
       uptime={uptime}
       translatorFailing={headerTranslatorFailing}
-      canManageLifecycle={capabilities.lifecycle}
+      logsInSettings={capabilities.logs}
     >
       {/* Backend connection error banner */}
       {isBackendError && (
@@ -699,23 +702,18 @@ export function UnifiedDashboard() {
         </Alert>
       )}
 
-      {/* Translator down while JDC keeps mining, and sv2-ui does not manage it */}
-      {!configurationIssue && !capabilities.lifecycle && (showTranslatorReconnecting || showTranslatorFailing) && (
-        <Alert variant={showTranslatorFailing ? 'destructive' : 'warning'}>
+      {/* What the Translator and JDC say about themselves, when sv2-ui does not run them */}
+      {!configurationIssue && appStateNotices.map((notice) => (
+        <Alert key={notice.app} variant={notice.variant}>
           <div className="flex flex-col gap-1">
-            <AlertTitle>
-              {showTranslatorFailing ? 'The Translator is still unreachable' : 'The Translator is unreachable'}
-            </AlertTitle>
-            <span>
-              {showTranslatorFailing
-                ? "Miners on SV2 firmware keep mining through JDC, but miners on SV1 firmware can't connect. Check the Translator service on your host."
-                : 'Miners on SV2 firmware keep mining through JDC. Miners on SV1 firmware will reconnect once the Translator is back.'}
-            </span>
+            <AlertTitle>{notice.title}</AlertTitle>
+            <span>{notice.detail}</span>
           </div>
         </Alert>
-      )}
-      {/* Translator stopped or without an upstream (both modes) */}
-      {!configurationIssue && capabilities.lifecycle && showTranslatorReconnecting && (
+      ))}
+      {/* Translator stopped or without an upstream (both modes). An application
+          sv2-ui does not run gives its own reason above instead. */}
+      {!configurationIssue && !appStates && showTranslatorReconnecting && (
         <Alert variant="warning">
           <div className="flex flex-col gap-1">
             <AlertTitle>The Translator is reconnecting</AlertTitle>
@@ -727,7 +725,7 @@ export function UnifiedDashboard() {
           </div>
         </Alert>
       )}
-      {!configurationIssue && capabilities.lifecycle && showTranslatorFailing && (
+      {!configurationIssue && !appStates && showTranslatorFailing && (
         <Alert variant="destructive">
           <div className="flex flex-col gap-1">
             <AlertTitle>The Translator is offline</AlertTitle>
@@ -745,7 +743,7 @@ export function UnifiedDashboard() {
       )}
 
       {/* Connection Error Banner (not configured or unknown error) */}
-      {!configurationIssue && !dockerError && (startError || (showError && !configuredButStopped && !isDegraded && diagnostics.length === 0)) && (
+      {!configurationIssue && !dockerError && (startError || (showError && !configuredButStopped && !isDegraded && diagnostics.length === 0 && appStateNotices.length === 0)) && (
         <Alert variant="destructive">
           <p>
             {startError || (capabilities.diagnostics

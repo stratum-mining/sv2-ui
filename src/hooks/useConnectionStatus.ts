@@ -47,9 +47,11 @@ export function resolveConnectionStatus({
 }: ResolveConnectionStatusOptions): ConnectionStatus['status'] {
   const hasConfirmedPool = !hasDiagnostics || isSoloMining || activePoolIndex !== null;
   // A Translator that has found no pool for two minutes is an outage, not a
-  // connection in progress.
-  const isAwaitingPool = hasDiagnostics && (isRunning || isDegraded) && !translatorFailing &&
-    !isSoloMining && activePoolIndex === null;
+  // connection in progress. Without the pool in use to go by, a Translator
+  // that is looking for one is known by the stack being degraded without JDC.
+  const isAwaitingPool = !translatorFailing && (hasDiagnostics
+    ? (isRunning || isDegraded) && !isSoloMining && activePoolIndex === null
+    : isDegraded && !translatorOnlyDown);
 
   if (isHealthLoading || isAwaitingPool) return 'connecting';
   if (!hasConfirmedPool) return 'disconnected';
@@ -80,6 +82,7 @@ export function useConnectionStatus(): ConnectionStatus {
     activePoolAddress,
     activePoolPort,
     activePoolAuthorityPublicKey,
+    appStates,
   } = useSetupStatus();
   const { isJdMode, global: poolGlobal, isError: poolGlobalError } = usePoolData(templateMode);
 
@@ -93,11 +96,18 @@ export function useConnectionStatus(): ConnectionStatus {
   const isHealthLoading   = translatorHealthLoading || (isJdMode && jdcHealthLoading);
   const isSovereignSolo   = miningMode === 'solo' && templateMode === 'jd';
   const isSoloFallback    = soloFallback === true;
-  // The backend can see the Translator stop or lose its upstream before the
-  // health check here fails, e.g. on the same poll that reports JDC's new pool.
-  const translatorUp      = translatorHealthy && !isDegraded;
+  // Mining runs when the backend says so, which it does once the Translator
+  // has told it that it accepts miners. The health checks here only tell that
+  // the two services answer, and they also answer while they are not mining.
+  const translatorUp      = translatorHealthy && isRunning;
   const servicesHealthy   = isJdMode ? (translatorUp && jdcHealthy) : translatorUp;
-  const translatorOnlyDown = isJdMode && jdcHealthy && !translatorUp;
+  // JDC answering its health check does not say that it mines. With Docker
+  // the pool it is on does, which `resolveConnectionStatus` looks at. Without
+  // Docker, JDC's own state does.
+  const jdcServing        = appStates ? appStates.jdc?.kind === 'ready' : jdcHealthy;
+  // JDC serves miners while the Translator is away: SV1 miners are the only
+  // ones that cannot mine.
+  const translatorOnlyDown = isJdMode && jdcServing && isDegraded;
   const status = resolveConnectionStatus({
     isHealthLoading,
     servicesHealthy,

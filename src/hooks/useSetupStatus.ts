@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import type { ServerCapabilities } from '@sv2-ui/shared';
+import type { MiningAppStates, ServerCapabilities } from '@sv2-ui/shared';
 import { authFetch, AuthError } from '@/lib/auth-fetch';
 
 export const NO_CAPABILITIES: ServerCapabilities = {
@@ -43,6 +43,8 @@ export interface SetupStatus {
     translator: { id: string; name: string; status: string } | null;
     jdc: { id: string; name: string; status: string } | null;
   };
+  /** What the Translator and JDC say about themselves when sv2-ui does not run them; null with Docker. */
+  appStates?: MiningAppStates | null;
 }
 
 /** Thrown when the backend is reachable but returned a 5xx error. */
@@ -122,6 +124,7 @@ export function deriveSetupStatus(
     activePoolAuthorityPublicKey: status?.activePoolAuthorityPublicKey ?? null,
     configurationIssues: status?.configurationIssues ?? [],
     containers: status?.containers ?? { translator: null, jdc: null },
+    appStates: status?.appStates ?? null,
     needsSetup: capabilities.setup && !(status?.configured ?? false),
   };
 }

@@ -28,6 +28,25 @@ test('solo pool presets are sorted alphabetically', () => {
   assert.deepEqual(names, [...names].sort((a, b) => a.localeCompare(b)));
 });
 
+test('Luxor preset matches its SV2 pool endpoint', () => {
+  const luxor = POOL_MINING_NO_JD.find((pool) => pool.id === 'luxor');
+
+  assert.ok(luxor);
+  assert.deepEqual(knownPoolToConfig(luxor), {
+    name: 'Luxor',
+    address: 'btc.global.luxor.tech',
+    port: 3336,
+    authority_public_key: '9bA1R6ivFffPEStQjve97aDYMeBbbyu4RHwzgTL56pntFzKyCpi',
+    user_identity: '',
+  });
+  assert.equal(
+    `stratum2+tcp://${luxor.address}:${luxor.port}/${luxor.authority_public_key}`,
+    'stratum2+tcp://btc.global.luxor.tech:3336/9bA1R6ivFffPEStQjve97aDYMeBbbyu4RHwzgTL56pntFzKyCpi',
+  );
+  assert.equal(isValidPoolAuthorityPubkey(luxor.authority_public_key), true);
+  assert.equal(luxor.logoUrl, '/luxor-logo.svg');
+});
+
 test('CKPool preset matches its SV2 solo endpoint', () => {
   const ckPool = SOLO_POOLS.find((pool) => pool.id === 'ckpool');
 
@@ -93,6 +112,7 @@ test('getKnownPoolForConfig returns the preset for a fully matching config', () 
 const SHIPPED_PRESET_ENDPOINTS = [
   { id: 'braiins', address: 'stratum.braiins.com', port: 3333, authority_public_key: '9awtMD5KQgvRUh2yFbjVeT7b6hjipWcAsQHd6wEhgtDT9soosna' },
   { id: 'dmnd', address: 'mining.dmnd.work', port: 20000, authority_public_key: '9c44K6QVizyPWb9xfeqhckFRosxWwB3EfytGa4CfTdD526qb2QV' },
+  { id: 'luxor', address: 'btc.global.luxor.tech', port: 3336, authority_public_key: '9bA1R6ivFffPEStQjve97aDYMeBbbyu4RHwzgTL56pntFzKyCpi' },
   { id: 'sri-solo', address: '75.119.150.111', port: 3333, authority_public_key: '9auqWEzQDVyd2oe1JVGFLMLHZtCo2FFqZwtKA5gd9xbuEu7PH72' },
   { id: 'blitzpool', address: 'blitzpool.yourdevice.ch', port: 3333, authority_public_key: '9bCoFxTszKCuffyywH5uS5o6WcU4vsjTH2axxc7wE86y2HhvULU' },
   { id: 'ckpool', address: 'sv2solo.ckpool.org', port: 3336, authority_public_key: '9anrRNhBh7869XtNnFcCuGBRZP51E635qGbu457J5kHdszhfRc3' },

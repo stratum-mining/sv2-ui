@@ -58,6 +58,9 @@ const UPSTREAM_CHANNEL_OPENED_REGEX =
 // ...or it was closed with no channel ever opened on it.
 const UPSTREAM_SOCKET_CLOSED_REGEX = /io_task: Reader error error=SocketClosed/;
 
+// `unknown-user` is an SV2 error code, so any pool can refuse a channel with it:
+// Luxor does for a subaccount that does not exist. The Translator's log line
+// does not say which pool answered, so the text names none.
 export function unknownUserParser(lines: ContainerLogLine[]): LogDiagnostic | null {
   const matches = lines.filter(
     ({ container, message }) =>
@@ -80,10 +83,10 @@ export function unknownUserParser(lines: ContainerLogLine[]): LogDiagnostic | nu
   return {
     code: 'unknown-user',
     severity: 'warning' as DiagnosticSeverity,
-    title: 'Invalid Braiins username',
-    message: 'The Braiins username is not recognized by the pool.',
+    title: 'Invalid pool username',
+    message: 'The pool does not recognize the username set for it.',
     recommendation:
-      'Verify the Braiins username in your settings matches the pool account exactly, ' +
+      'Verify the pool username in your settings matches the pool account exactly, ' +
       'then start mining again.',
     streamId: 'mining-services',
     containers: ['translator'],

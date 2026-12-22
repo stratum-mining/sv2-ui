@@ -7,9 +7,9 @@ import type { LogDiagnostic, LogDiagnosticsResponse } from '@/types/log-diagnost
 const UNKNOWN_USER: LogDiagnostic = {
   code: 'unknown-user',
   severity: 'warning',
-  title: 'Invalid Braiins username',
-  message: 'The Braiins username is not recognized by the pool.',
-  recommendation: 'Verify the Braiins username.',
+  title: 'Invalid pool username',
+  message: 'The pool does not recognize the username set for it.',
+  recommendation: 'Verify the pool username.',
   streamId: 'mining-services',
   containers: ['translator'],
   detectedAt: '2026-05-14T12:00:00.000Z',

@@ -68,7 +68,7 @@ test('unknownUserParser matches OpenMiningChannelError with unknown-user', () =>
   assert.ok(result !== null);
   assert.equal(result?.code, 'unknown-user');
   assert.equal(result?.severity, 'warning');
-  assert.equal(result?.title, 'Invalid Braiins username');
+  assert.equal(result?.title, 'Invalid pool username');
   assert.deepEqual(result?.containers, ['translator']);
   assert.equal(result?.evidence.length, 1);
 });

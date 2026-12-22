@@ -59,11 +59,14 @@ export function PoolIdentityFields({
   }
 
   const label = miningMode === 'solo' ? 'Payout address' : 'Pool username';
+  const knownPoolId = miningMode !== 'solo' ? getKnownPoolForConfig(pool)?.id : undefined;
   // DMND has no usernames: an account is identified by its PPLNS password.
-  const isDmndPool = miningMode !== 'solo' && getKnownPoolForConfig(pool)?.id === 'dmnd';
+  const isDmndPool = knownPoolId === 'dmnd';
+  // Luxor accounts are identified by their subaccount name.
+  const isLuxorPool = knownPoolId === 'luxor';
   const placeholder = miningMode === 'solo'
     ? getBitcoinAddressPlaceholder(network)
-    : isDmndPool ? 'PPLNS password' : 'username.worker1';
+    : isDmndPool ? 'PPLNS password' : isLuxorPool ? 'subaccount' : 'username.worker1';
   const error = getPoolIdentityError(pool, miningMode, network);
   const showBraiinsUsernameWarning = miningMode !== 'solo' && shouldAggregateTranslatorChannels(pool);
 
@@ -84,6 +87,22 @@ export function PoolIdentityFields({
       {isDmndPool && (
         <Alert variant="info" className="mb-3">
           <p>Use the PPLNS password from your DMND account as the pool username.</p>
+        </Alert>
+      )}
+      {isLuxorPool && (
+        <Alert variant="info" className="mb-3">
+          <p>
+            Use your{' '}
+            <a
+              href="https://docs.luxor.tech/platform/mining/getting-started"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="underline hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 rounded"
+            >
+              Luxor subaccount
+            </a>{' '}
+            name as the pool username.
+          </p>
         </Alert>
       )}
       <input

@@ -122,6 +122,23 @@ export interface ServerCapabilities {
   diagnostics: boolean;
 }
 
+/**
+ * What JDC or the Translator says about itself on `/api/v1/state`:
+ *
+ * - `ready`: it accepts miners.
+ * - `not-ready`: it runs without mining. `reason` is the code it gives, which
+ *   can be one this version of sv2-ui does not know, and `message` is its own
+ *   text for it.
+ * - `unsupported`: it answers but has no `/api/v1/state`, so it is older than
+ *   the sv2-apps release that added the endpoint.
+ * - `unreachable`: no usable answer came back.
+ */
+export interface MiningAppState {
+  kind: 'ready' | 'not-ready' | 'unsupported' | 'unreachable';
+  reason: string | null;
+  message: string | null;
+}
+
 export interface VersionInfo {
   /**
    * The sv2-ui release tag the image was built from, `main` for development

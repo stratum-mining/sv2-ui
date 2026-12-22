@@ -15,7 +15,7 @@ When a monitoring endpoint is used, capture:
 - backend normalization needed before data reaches React
 - optional fields or features that may be absent
 
-Whether an API answers at all can be part of the contract too. The backend reports mining as running only while tProxy can serve SV1 miners, which it reads from `ready` in tProxy's `/api/v1/state` (`isTranslatorReady` in `server/src/translator-ready.ts`). Images without that endpoint serve their monitoring API only while they are connected to an upstream, so there a 404 means ready and no answer means not ready.
+Whether an API answers at all can be part of the contract too. The backend reports mining as running only while tProxy can serve SV1 miners, which it reads from `ready` in tProxy's `/api/v1/state` (`readAppState` in `server/src/app-state.ts`). With Docker, an image without that endpoint serves its monitoring API only while it is connected to an upstream, so there a 404 means ready and no answer means not ready (`isTranslatorReady` in `server/src/translator-ready.ts`).
 
 ## Handling API Changes
 

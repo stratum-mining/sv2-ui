@@ -80,7 +80,7 @@ import {
   buildSessionCookie,
   parseCookies,
 } from './sessions.js';
-import { readJsonWithLimit } from './bounded-json.js';
+import { readMonitoringJson } from './monitoring-read.js';
 import { readBuildInfo } from './build-info.js';
 import {
   MAX_MONITORING_ITEMS,
@@ -1424,18 +1424,11 @@ async function fetchMonitoringJson<T>(
   context: MonitoringReadContext,
 ): Promise<T | null> {
   if (context.signal.aborted || context.budget.remainingItems < 0) return null;
-  try {
-    const response = await fetch(url, {
-      signal: AbortSignal.any([AbortSignal.timeout(5000), context.signal]),
-    });
-    if (!response.ok) {
-      await response.body?.cancel().catch(() => undefined);
-      return null;
-    }
-    return await readJsonWithLimit(response, MAX_MONITORING_RESPONSE_BYTES) as T;
-  } catch {
-    return null;
-  }
+  const read = await readMonitoringJson(url, {
+    signal: AbortSignal.any([AbortSignal.timeout(5000), context.signal]),
+    maxBytes: MAX_MONITORING_RESPONSE_BYTES,
+  });
+  return read?.ok ? read.body as T : null;
 }
 
 function combineMonitoringChannelPage<T>(
@@ -1705,6 +1698,9 @@ app.use('/translator-api', async (req, res) => {
       method: req.method,
       headers: { 'Content-Type': 'application/json' },
       signal: AbortSignal.timeout(5000),
+      // A monitoring API never redirects. Following one would hand whatever
+      // answers at another address to the dashboard.
+      redirect: 'error',
     });
     const data = await response.text();
     res.status(response.status).set('Content-Type', response.headers.get('Content-Type') || 'application/json').send(data);
@@ -1724,6 +1720,9 @@ app.use('/jdc-api', async (req, res) => {
       method: req.method,
       headers: { 'Content-Type': 'application/json' },
       signal: AbortSignal.timeout(5000),
+      // A monitoring API never redirects. Following one would hand whatever
+      // answers at another address to the dashboard.
+      redirect: 'error',
     });
     const data = await response.text();
     res.status(response.status).set('Content-Type', response.headers.get('Content-Type') || 'application/json').send(data);

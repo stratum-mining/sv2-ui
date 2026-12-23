@@ -11,7 +11,7 @@ docker run --rm \
   -e HOST_HOME=$HOME \
   -v /var/run/docker.sock:/var/run/docker.sock \
   -v sv2-config:/app/data/config \
-  stratumv2/sv2-ui:main
+  stratumv2/sv2-ui:v0.9.0-rc.1
 ```
 
 Then open **http://localhost:8080**. On first run, you'll be guided through the setup wizard.
@@ -86,7 +86,7 @@ docker run --rm --name sv2-ui -p 8080:8080 \
   -e HOST_HOME=$HOME \
   -v /var/run/docker.sock:/var/run/docker.sock \
   -v sv2-config:/app/data/config \
-  stratumv2/sv2-ui:main
+  stratumv2/sv2-ui:v0.9.0-rc.1
 ```
 
 ### macOS (Colima / OrbStack)
@@ -99,14 +99,14 @@ docker run --rm --name sv2-ui -p 8080:8080 \
   -e HOST_HOME=$HOME \
   -v $HOME/.colima/default/docker.sock:/var/run/docker.sock \
   -v sv2-config:/app/data/config \
-  stratumv2/sv2-ui:main
+  stratumv2/sv2-ui:v0.9.0-rc.1
 
 # OrbStack
 docker run --rm --name sv2-ui -p 8080:8080 \
   -e HOST_HOME=$HOME \
   -v $HOME/.orbstack/run/docker.sock:/var/run/docker.sock \
   -v sv2-config:/app/data/config \
-  stratumv2/sv2-ui:main
+  stratumv2/sv2-ui:v0.9.0-rc.1
 ```
 
 ## Running Without Docker
@@ -126,7 +126,7 @@ docker run --rm \
   -e TRANSLATOR_MONITORING_URL=http://translator:9092 \
   -e JDC_MONITORING_URL=http://jdc:9091 \
   -v sv2-config:/app/data/config \
-  stratumv2/sv2-ui:main
+  stratumv2/sv2-ui:v0.9.0-rc.1
 ```
 
 Replace `translator` and `jdc` with the names or addresses of your services.

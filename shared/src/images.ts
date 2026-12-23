@@ -3,13 +3,11 @@ import type { SetupData } from './types.js';
 export const BITCOIN_PROBE_IMAGE = 'node:24-alpine';
 
 export const SV2_APP_IMAGES = {
-  // Development branches track sv2-apps `main`. The matching release/vX
-  // branch replaces all of these with its approved sv2-apps `vX` release
-  // tags before sv2-ui is published.
-  translatorNoJd: 'stratumv2/translator_sv2:main',
+  // Pinned to the sv2-apps v0.10.0-rc.1 release candidate tags and their multi-arch index digests.
+  translatorNoJd: 'stratumv2/translator_sv2:v0.10.0-rc.1@sha256:12721b761edf6820628b668749cc6ed749b0cdcd426808f84a711732162f9c20',
   jd: {
-    jdc: 'stratumv2/jd_client_sv2:main',
-    translator: 'stratumv2/translator_sv2:main',
+    jdc: 'stratumv2/jd_client_sv2:v0.10.0-rc.1@sha256:6462e0b9119cb2d99c3c4ec5af1e7b7d02e4b4790fb04aed546119101f5f847c',
+    translator: 'stratumv2/translator_sv2:v0.10.0-rc.1@sha256:12721b761edf6820628b668749cc6ed749b0cdcd426808f84a711732162f9c20',
   },
 } as const satisfies {
   translatorNoJd: string;

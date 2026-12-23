@@ -89,6 +89,21 @@ function templateModeToInternalMode(templateMode: TemplateMode): 'jdc' | 'transl
   return templateMode === 'jd' ? 'jdc' : 'translator';
 }
 
+// Parsed JSON is not checked against its TypeScript type, and the dashboard
+// maps over and spreads these lists: anything but an array counts as missing.
+function asList<T>(value: unknown): T[] {
+  return Array.isArray(value) ? value : [];
+}
+
+/** Each list is checked on its own, so one bad list does not hide the other. */
+export function normalizeServerChannels(response: ServerChannelsResponse): ServerChannelsResponse {
+  return {
+    ...response,
+    extended_channels: asList(response.extended_channels),
+    standard_channels: asList(response.standard_channels),
+  };
+}
+
 /**
  * Collapse detailed Sv2 client data into a single channel aggregate.
  */
@@ -110,7 +125,7 @@ function aggregateSv2ClientChannels(clients: Sv2ClientWithChannels[]): Aggregate
 /**
  * Fetch all Sv2 clients plus their channels.
  */
-async function fetchAllSv2Clients(baseUrl: string): Promise<Sv2ClientWithChannels[]> {
+export async function fetchAllSv2Clients(baseUrl: string): Promise<Sv2ClientWithChannels[]> {
   const clientsResponse = await fetchWithTimeout<Sv2ClientsResponse>(`${baseUrl}/clients?offset=0&limit=100`);
 
   if (clientsResponse.items.length === 0) {
@@ -125,8 +140,8 @@ async function fetchAllSv2Clients(baseUrl: string): Promise<Sv2ClientWithChannel
 
       return {
         ...client,
-        extended_channels: channels.extended_channels,
-        standard_channels: channels.standard_channels,
+        extended_channels: asList<ExtendedChannelInfo>(channels.extended_channels),
+        standard_channels: asList<StandardChannelInfo>(channels.standard_channels),
       };
     } catch {
       return {
@@ -167,7 +182,9 @@ export function usePoolData(templateMode: TemplateMode = null) {
   // Fetch upstream server channels (Pool connection: shares, best diff)
   const serverChannelsQuery = useQuery({
     queryKey: ['server-channels', mode],
-    queryFn: () => fetchWithTimeout<ServerChannelsResponse>(`${baseUrl}/server/channels?offset=0&limit=100`),
+    queryFn: async () => normalizeServerChannels(
+      await fetchWithTimeout<ServerChannelsResponse>(`${baseUrl}/server/channels?offset=0&limit=100`)
+    ),
     refetchInterval: 3000,
   });
 
@@ -237,7 +254,9 @@ export function useTranslatorServerChannels(enabled = true) {
 
   return useQuery({
     queryKey: ['translator-server-channels'],
-    queryFn: () => fetchWithTimeout<ServerChannelsResponse>(`${endpoints.translator.base}/server/channels?offset=0&limit=100`),
+    queryFn: async () => normalizeServerChannels(
+      await fetchWithTimeout<ServerChannelsResponse>(`${endpoints.translator.base}/server/channels?offset=0&limit=100`)
+    ),
     refetchInterval: enabled ? 3000 : false,
     enabled,
   });

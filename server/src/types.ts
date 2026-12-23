@@ -1,4 +1,4 @@
-import type { MiningMode, SetupMode, HealthStatus, PoolConfig, BitcoinConfig, JdcConfig, TranslatorConfig, SetupData, ServerCapabilities } from '@sv2-ui/shared';
+import type { MiningMode, SetupMode, HealthStatus, PoolConfig, BitcoinConfig, JdcConfig, TranslatorConfig, SetupData, ServerCapabilities, MiningAppStates } from '@sv2-ui/shared';
 import type { ServiceConfigIssue } from './service-config.js';
 
 export type { PoolConfig, BitcoinConfig, JdcConfig, TranslatorConfig, SetupData, ServerCapabilities };
@@ -14,21 +14,21 @@ export interface StatusResponse {
   /** Features the backend can serve in its current runtime configuration. */
   capabilities: ServerCapabilities;
   configured: boolean;
-  /** Every service the configured mode needs is up. */
+  /** Every service the configured mode needs is up, and the Translator has an upstream. */
   running: boolean;
   /**
-   * JD mode only: JDC is up while the Translator is down, or restarted and
-   * not yet confirmed up. JDC keeps its upstream and SV2 firmware keeps
-   * mining; SV1 firmware reconnects once the Translator is back.
+   * The stack is up but SV1 miners cannot mine through it: the Translator has
+   * no upstream, or in JD mode it stopped while JDC keeps running. In JD mode
+   * JDC keeps its upstream and SV2 firmware keeps mining.
    */
   degraded: boolean;
   /** Seconds since the Translator went down; null unless degraded. */
   degradedForSecs: number | null;
-  /** The Translator has stayed down for a minute while JDC was connected upstream. */
+  /** The Translator has stayed down for two minutes while its upstream was ready for it. */
   translatorFailing: boolean;
   /**
    * JD pool mining only: every configured pool failed, so JDC is mining solo
-   * to the solo fallback address until mining restarts. Null when unknown.
+   * to the solo fallback address until one of them answers again. Null when unknown.
    */
   soloFallback: boolean | null;
   /**
@@ -51,6 +51,11 @@ export interface StatusResponse {
     translator: ContainerStatus | null;
     jdc: ContainerStatus | null;
   };
+  /**
+   * What the Translator and JDC say about themselves, when sv2-ui does not
+   * run them. Null with Docker, where the banners say why mining stopped.
+   */
+  appStates: MiningAppStates | null;
 }
 
 export interface SetupResponse {

@@ -161,3 +161,82 @@ test('a Translator outage during the solo fallback still reads as degraded', () 
     activePoolIndex: null,
   }), 'degraded');
 });
+
+test('shows connecting while a Translator without JDC has just lost its pool', () => {
+  assert.equal(resolveConnectionStatus({
+    isHealthLoading: false,
+    servicesHealthy: false,
+    translatorOnlyDown: false,
+    hasDiagnostics: true,
+    isRunning: false,
+    isDegraded: true,
+    isSoloMining: false,
+    activePoolIndex: null,
+  }), 'connecting');
+});
+
+test('reports disconnected once a Translator has found no pool for two minutes', () => {
+  assert.equal(resolveConnectionStatus({
+    isHealthLoading: false,
+    servicesHealthy: false,
+    translatorOnlyDown: false,
+    hasDiagnostics: true,
+    isRunning: false,
+    isDegraded: true,
+    translatorFailing: true,
+    isSoloMining: false,
+    activePoolIndex: null,
+  }), 'disconnected');
+});
+
+// A stack that something else runs: the pool in use is not known, and what
+// the backend reports about the Translator is all there is to go by.
+const withoutDiagnostics = {
+  isHealthLoading: false,
+  hasDiagnostics: false,
+  isSoloMining: false,
+  activePoolIndex: null,
+};
+
+test('shows connecting while a Translator that something else runs looks for a pool', () => {
+  assert.equal(resolveConnectionStatus({
+    ...withoutDiagnostics,
+    servicesHealthy: false,
+    translatorOnlyDown: false,
+    isRunning: false,
+    isDegraded: true,
+  }), 'connecting');
+});
+
+test('reports that Translator as disconnected once it has looked for two minutes', () => {
+  assert.equal(resolveConnectionStatus({
+    ...withoutDiagnostics,
+    servicesHealthy: false,
+    translatorOnlyDown: false,
+    isRunning: false,
+    isDegraded: true,
+    translatorFailing: true,
+  }), 'disconnected');
+});
+
+test('reports a JD stack that something else runs as degraded while JDC waits for the Translator', () => {
+  assert.equal(resolveConnectionStatus({
+    ...withoutDiagnostics,
+    servicesHealthy: false,
+    translatorOnlyDown: true,
+    isRunning: false,
+    isDegraded: true,
+  }), 'degraded');
+});
+
+test('reports services that answer without mining as disconnected', () => {
+  // Both answer their health check, but the backend does not report mining:
+  // the Translator is not ready, and in JD mode neither is JDC.
+  assert.equal(resolveConnectionStatus({
+    ...withoutDiagnostics,
+    servicesHealthy: false,
+    translatorOnlyDown: false,
+    isRunning: false,
+    isDegraded: false,
+  }), 'disconnected');
+});

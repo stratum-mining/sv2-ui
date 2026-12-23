@@ -43,7 +43,8 @@ async function confirmStackStarted(): Promise<boolean> {
     if (!response.ok) return false;
 
     const status = await response.json();
-    return status.configured === true && status.running === true;
+    // A stack whose Translator is still connecting is reported as degraded.
+    return status.configured === true && (status.running === true || status.degraded === true);
   } catch {
     return false;
   } finally {

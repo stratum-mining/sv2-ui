@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import type { ServerCapabilities } from '@sv2-ui/shared';
+import type { MiningAppStates, ServerCapabilities } from '@sv2-ui/shared';
 import { authFetch, AuthError } from '@/lib/auth-fetch';
 
 export const NO_CAPABILITIES: ServerCapabilities = {
@@ -14,13 +14,13 @@ export interface SetupStatus {
   capabilities?: ServerCapabilities;
   configured: boolean;
   running: boolean;
-  /** JD mode: JDC is up while the Translator is down and being restarted. */
+  /** The stack is up while the Translator is stopped or has no upstream. */
   degraded?: boolean;
   /** Seconds since the Translator went down; null unless degraded. */
   degradedForSecs?: number | null;
-  /** The Translator has stayed down for a minute while JDC was connected upstream. */
+  /** The Translator has stayed down for two minutes while its upstream was ready for it. */
   translatorFailing?: boolean;
-  /** JD pool mining: every pool failed and JDC is mining solo until restarted; null when unknown. */
+  /** JD pool mining: every pool failed and JDC is mining solo until one answers again; null when unknown. */
   soloFallback?: boolean | null;
   /** Whether the Translator aggregates SV1 channels onto one upstream channel; null when unknown. */
   translatorAggregatesChannels?: boolean | null;
@@ -43,6 +43,8 @@ export interface SetupStatus {
     translator: { id: string; name: string; status: string } | null;
     jdc: { id: string; name: string; status: string } | null;
   };
+  /** What the Translator and JDC say about themselves when sv2-ui does not run them; null with Docker. */
+  appStates?: MiningAppStates | null;
 }
 
 /** Thrown when the backend is reachable but returned a 5xx error. */
@@ -122,6 +124,7 @@ export function deriveSetupStatus(
     activePoolAuthorityPublicKey: status?.activePoolAuthorityPublicKey ?? null,
     configurationIssues: status?.configurationIssues ?? [],
     containers: status?.containers ?? { translator: null, jdc: null },
+    appStates: status?.appStates ?? null,
     needsSetup: capabilities.setup && !(status?.configured ?? false),
   };
 }
@@ -132,8 +135,8 @@ export function deriveSetupStatus(
  * Returns:
  * - capabilities: server-reported feature availability
  * - isConfigured: true if setup has been completed
- * - isRunning: true if services are running
- * - isDegraded: true if JDC is running while the Translator is down
+ * - isRunning: true if services are running and the Translator has an upstream
+ * - isDegraded: true if the stack is up while the Translator is stopped or has no upstream
  * - needsSetup: true if user should be redirected to /setup
  */
 export function useSetupStatus() {

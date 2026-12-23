@@ -365,10 +365,9 @@ function resolveClientHashrate(
 
 /**
  * Identifies the running stack. SV2 UI recreates containers on every start, so
- * a different id means a restart. In JD mode only JDC counts: the Translator's
- * only upstream is JDC, so it exits whenever JDC switches pools and is recreated
- * with a new id while the stack keeps running. Counting it would make every
- * failover look like a restart, and restarts are not reported as failovers.
+ * a different id means a restart. In JD mode only JDC counts: a Translator that
+ * stopped is recreated with a new id while JDC and the stack keep running, and
+ * counting it would make that look like a restart.
  */
 export function getTelegramStackId(
   isJdMode: boolean,
@@ -378,12 +377,13 @@ export function getTelegramStackId(
 }
 
 /**
- * In JD mode a pool switch stops the Translator for a few seconds while JDC
- * keeps running. That is not mining stopping: treating it as a stop would forget
- * the pool in use, so the switch could never be reported. Once the Translator
- * has been failing for a while (`translatorFailing`), it is a real outage.
+ * A pool switch leaves the Translator without an upstream for a few seconds
+ * while the stack stays up. That is not mining stopping: treating it as a stop
+ * would forget the pool in use, so the switch could never be reported. Once the
+ * Translator has been failing for a while (`translatorFailing`), it is a real
+ * outage.
  */
-export function isTelegramTranslatorRestarting(status: {
+export function isTelegramTranslatorReconnecting(status: {
   running: boolean;
   degraded: boolean;
   translatorFailing: boolean;
@@ -1004,6 +1004,12 @@ export class TelegramService {
   private channelBaselines = new Map<string, TelegramMiningChannel>();
   private lastSummaryAt: number | null = null;
   private lastKnownPool: { name: string; index: number; stackId: string | null } | null = null;
+  /**
+   * The stack last seen on JDC's solo fallback and on no pool since, or
+   * undefined. Kept apart from the previous check because JDC reports neither
+   * solo nor a pool while it connects to the pool it leaves solo for.
+   */
+  private soloFallbackStackId: string | null | undefined;
   private dockerUnreachableReported = false;
   private lastActivityCheckAt: number | null = null;
   /** Alerts not yet delivered, oldest first. */
@@ -1411,10 +1417,21 @@ export class TelegramService {
     const currentPool = current.poolName !== null && current.activePoolIndex !== null
       ? { name: current.poolName, index: current.activePoolIndex }
       : null;
+    // JDC leaves the solo fallback by itself, possibly for the pool it was on
+    // before, which the comparison with the last known pool below cannot see.
+    const leftSolo = this.soloFallbackStackId === (current.stackId ?? null);
+    if (settings.notifyOnPoolChange && current.running && currentPool && leftSolo) {
+      messages.push([
+        '🔁 Pool failover',
+        'From: Solo mining (fallback)',
+        `To: ${formatPoolName(currentPool.name)}`,
+      ].join('\n'));
+    }
     // Only the same running stack can fail over. A different pool after a
     // restart (a reconfigure, a new primary) is a restart, not a failover.
     if (
       settings.notifyOnPoolChange &&
+      !leftSolo &&
       current.running &&
       this.lastKnownPool &&
       this.lastKnownPool.stackId === (current.stackId ?? null) &&
@@ -1438,9 +1455,8 @@ export class TelegramService {
       ].join('\n'));
     }
 
-    // Solo has no pool to compare, so the check above can't see it. JDC stays
-    // solo until the stack restarts, so comparing with the previous check sends
-    // this once.
+    // Solo has no pool to compare, so the check above can't see it. Comparing
+    // with the previous check sends this once for each time JDC goes solo.
     if (
       settings.notifyOnPoolChange &&
       current.running &&
@@ -1828,18 +1844,29 @@ export class TelegramService {
     this.channelBaselines.clear();
     this.lastSummaryAt = null;
     this.lastKnownPool = null;
+    this.soloFallbackStackId = undefined;
     this.dockerUnreachableReported = false;
   }
 
   private updateLastKnownPool(snapshot: TelegramActivitySnapshot): void {
     if (!snapshot.running) {
-      this.lastKnownPool = null;
+      // Only a stack that stopped starts over. One that is still up while the
+      // Translator is away keeps its id: mining can come back on another
+      // pool, or out of the solo fallback, and that is compared with what
+      // came before the outage.
+      if (!snapshot.stackId) {
+        this.lastKnownPool = null;
+        this.soloFallbackStackId = undefined;
+      }
+    } else if (snapshot.soloFallback) {
+      this.soloFallbackStackId = snapshot.stackId ?? null;
     } else if (snapshot.poolName !== null && snapshot.activePoolIndex !== null) {
       this.lastKnownPool = {
         name: snapshot.poolName,
         index: snapshot.activePoolIndex,
         stackId: snapshot.stackId ?? null,
       };
+      this.soloFallbackStackId = undefined;
     }
   }
 

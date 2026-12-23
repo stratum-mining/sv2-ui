@@ -20,7 +20,7 @@ type DetectionState = {
   pendingIndex: number | null;
   connectedIndex: number | null;
   // JDC tried every configured upstream and is mining solo to the
-  // configured solo fallback address until it restarts.
+  // configured solo fallback address until one of them answers again.
   soloFallback: boolean;
 };
 

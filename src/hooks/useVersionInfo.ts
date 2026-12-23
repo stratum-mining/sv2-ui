@@ -12,6 +12,9 @@ async function fetchVersionInfo(): Promise<VersionInfo> {
 /** One line naming the sv2-ui build and the sv2-apps release it selects, for support requests. */
 export function formatVersionLine(info: VersionInfo): string {
   const commit = info.commit ? ` (${info.commit.slice(0, 7)})` : '';
+  if (info.sv2AppsVersions.length === 0) {
+    return `sv2-ui ${info.version}${commit}`;
+  }
   return `sv2-ui ${info.version}${commit} · sv2-apps ${info.sv2AppsVersions.join(' / ')}`;
 }
 

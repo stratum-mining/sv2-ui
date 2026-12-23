@@ -148,7 +148,7 @@ export function Settings() {
       activePoolIndex={activePoolIndex ?? undefined}
       uptime={uptime}
       translatorFailing={headerTranslatorFailing}
-      canManageLifecycle={capabilities.lifecycle}
+      logsInSettings={capabilities.logs}
     >
       <div className="space-y-8">
         <div className="flex items-center justify-between">

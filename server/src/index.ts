@@ -21,12 +21,18 @@ import {
 } from './service-config.js';
 import { DockerConnectionError, isMissingContainerError } from './docker-errors.js';
 import {
-  TRANSLATOR_MONITORING_PORT,
-  JDC_MONITORING_PORT,
   minerTelemetryCidrForAddress,
   getSv2AppsVersions,
 } from '@sv2-ui/shared';
 import type { ServerCapabilities, VersionInfo } from '@sv2-ui/shared';
+import {
+  buildMonitoringProxyUrl,
+  resolveStackConfig,
+  StackConfigError,
+  type StackConfig,
+} from './stack-config.js';
+import { externalMiningStack } from './external-stack.js';
+import type { MiningStack } from './mining-stack.js';
 import {
   loadSavedState,
   saveSavedState,
@@ -41,6 +47,7 @@ import {
   isDockerAvailable,
   ensureDockerAvailable,
   getDockerConnectionInfo,
+  setDockerEnabled,
   expandHomePath,
   readContainerLogs,
   streamContainerLogText,
@@ -52,12 +59,22 @@ import { isRegtestEnabled } from './networks.js';
 import { createMergedLogWriter } from './logs/merge.js';
 import { CONTAINER_LOG_EXPORT_MAX_BYTES } from './logs/export.js';
 import { getLogDiagnostics, getLogStreams, readCollatedLogLines } from './logs/diagnostics.js';
+import { bitcoinCoreDiagnostic } from './logs/bitcoin-core.js';
 import { evaluateDiagnosisPolicy } from './logs/parsers.js';
 import type { DiagnosisRetryDecision } from './logs/parsers.js';
 import { ActivePoolTracker } from './active-pool.js';
 import { AttemptLimiter } from './attempt-limiter.js';
-import { isDegraded, isOnlyTranslatorStopped, isStackRunning } from './stack-health.js';
+import {
+  isDegraded,
+  isOnlyTranslatorStopped,
+  isStackRunning,
+  observeJdc,
+  withJdcWithoutNodeStopped,
+  type JdcObservation,
+} from './stack-health.js';
 import { AutoStartReconciler } from './auto-start.js';
+import { readAppState } from './app-state.js';
+import { isTranslatorReady } from './translator-ready.js';
 import { TranslatorRecovery } from './translator-recovery.js';
 import {
   CredentialError,
@@ -79,7 +96,7 @@ import {
   buildSessionCookie,
   parseCookies,
 } from './sessions.js';
-import { readJsonWithLimit } from './bounded-json.js';
+import { readMonitoringJson } from './monitoring-read.js';
 import { readBuildInfo } from './build-info.js';
 import {
   MAX_MONITORING_ITEMS,
@@ -89,7 +106,7 @@ import {
   getTelegramHashrate,
   getTelegramStackId,
   getTelegramWorkerCount,
-  isTelegramTranslatorRestarting,
+  isTelegramTranslatorReconnecting,
   mapWithConcurrency,
   TelegramApiError,
   TelegramConfigError,
@@ -132,17 +149,24 @@ const TELEGRAM_SHUTDOWN_NOTICE_TIMEOUT_MS = 3_000;
 
 type StackBusyReason = 'auto-start' | 'manual' | 'translator-restart';
 
-const capabilities: ServerCapabilities = {
-  lifecycle: true,
-  logs: true,
-  setup: true,
-  settings: true,
-  diagnostics: true,
-};
+let stackConfig: StackConfig;
+try {
+  stackConfig = resolveStackConfig(process.env);
+} catch (error) {
+  if (error instanceof StackConfigError) {
+    console.error(`Configuration error: ${error.message}`);
+    process.exit(1);
+  }
+  throw error;
+}
+const capabilities = stackConfig.capabilities;
 
 let stackBusyReason: StackBusyReason | null = null;
 const activePoolTracker = new ActivePoolTracker(readContainerLogs);
 const translatorRecovery = new TranslatorRecovery();
+// The only place that tells the two kinds of stack apart: everything that
+// depends on the kind goes through `stack`.
+const stack = chooseMiningStack();
 let translatorRecoveryCheckRunning = false;
 const telegramService = new TelegramService(TELEGRAM_SETTINGS_FILE, fetch, {
   activityIntervalMs: TELEGRAM_ACTIVITY_INTERVAL_MS,
@@ -298,7 +322,11 @@ function configuredPools(data: SetupData): PoolConfig[] {
 async function reconcileAndStartStack(prepared: Extract<PreparedServiceConfig, { kind: 'ready' }>): Promise<void> {
   // Preparation happens before disrupting an active stack. If saved input
   // needs review, callers return that guidance without causing downtime.
-  await stopStack();
+  await stopMiningStack();
+  // What was observed about the previous stack's Translator says nothing about
+  // the next one. Kept, the time it spent without an upstream would count
+  // against a stack that has just started, and report it as failing at once.
+  translatorRecovery.observe({ kind: 'not-applicable' }, Date.now());
 
   const changedFiles = await reconcileServiceConfigFiles(prepared.files, CONFIG_DIR);
   if (changedFiles.length > 0) {
@@ -331,13 +359,35 @@ function stackBusyResponse() {
   };
 }
 
+/** What the stack's JDC said about itself when it was last asked, null when it was not asked. */
+let jdcObservation: JdcObservation | null = null;
+
+/**
+ * Stops the stack. What its JDC said goes with it: the next JDC is another
+ * container, and a banner about the node must not outlive the JDC that told
+ * of it.
+ */
+async function stopMiningStack(): Promise<void> {
+  await stopStack();
+  jdcObservation = null;
+}
+
+/**
+ * The stack's containers, with a JDC that cannot reach Bitcoin Core counted as
+ * stopped (see `withJdcWithoutNodeStopped`). Everything that decides whether
+ * mining runs, or whether to restart it, has to look at the stack this way.
+ */
+async function getStackContainers(mode: SavedState['mode']): Promise<StatusResponse['containers']> {
+  return withJdcWithoutNodeStopped(await getStackStatus(mode), jdcObservation);
+}
+
 const autoStart = new AutoStartReconciler({
   loadState,
-  getStackStatus,
+  getStackStatus: getStackContainers,
   prepareServiceConfig,
   getServiceConfigDrift,
   reconcileServiceConfigFiles,
-  stopStack,
+  stopStack: stopMiningStack,
   startStack,
   saveState,
   getBitcoinSocketStartupError,
@@ -607,12 +657,62 @@ app.post('/api/auth/change-password', requireMutableCredential, async (req, res)
   }
 });
 
-async function getCurrentStatus(): Promise<StatusResponse> {
+function chooseMiningStack(): MiningStack {
+  if (stackConfig.docker) return dockerMiningStack();
+  // From here on nothing may reach Docker, not even by mistake.
+  setDockerEnabled(false);
+  return externalMiningStack(stackConfig, translatorRecovery);
+}
+
+/** The stack sv2-ui runs itself, as Docker containers. */
+function dockerMiningStack(): MiningStack {
+  return {
+    status: getDockerStackStatus,
+    dockerAvailable: isDockerAvailable,
+    sv2AppsVersions: getSv2AppsVersions,
+    describe: () => {
+      const dockerConnection = getDockerConnectionInfo();
+      return [`Docker: ${dockerConnection.endpoint} (${dockerConnection.source})`];
+    },
+    follow: () => {
+      // Keep configured mining services running across app/system restarts.
+      void autoStart.reconcile();
+      setInterval(() => {
+        void autoStart.reconcile();
+      }, AUTO_START_RETRY_INTERVAL_MS);
+      setInterval(() => {
+        void recoverTranslator();
+      }, TRANSLATOR_RECOVERY_INTERVAL_MS);
+    },
+    shutdown: async (signal) => {
+      // Mining stops below. Tell Telegram first, but don't hold up the shutdown.
+      await Promise.race([
+        telegramService.notifyShutdown().catch(() => undefined),
+        new Promise((resolve) => setTimeout(resolve, TELEGRAM_SHUTDOWN_NOTICE_TIMEOUT_MS)),
+      ]);
+
+      console.log(`\n${signal} received. Stopping mining containers...`);
+      try {
+        await stopMiningStack();
+        console.log('Mining containers stopped.');
+      } catch {
+        // Docker may not be available, that's fine
+      }
+    },
+  };
+}
+
+/** The status of the mining stack, whoever runs it. */
+function getCurrentStatus(): Promise<StatusResponse> {
+  return stack.status();
+}
+
+async function getDockerStackStatus(): Promise<StatusResponse> {
   const state = await loadState();
   let containers: StatusResponse['containers'] = { translator: null, jdc: null };
   let dockerError: string | null = null;
   try {
-    containers = await getStackStatus(state.mode);
+    containers = await getStackContainers(state.mode);
   } catch (error) {
     if (error instanceof DockerConnectionError) {
       dockerError = error.message;
@@ -622,22 +722,29 @@ async function getCurrentStatus(): Promise<StatusResponse> {
       console.error('Status: container inspect failed:', error);
     }
   }
-  const running = isStackRunning(state.mode, containers);
   const recovery = translatorRecovery.status(Date.now());
-  const degraded = isDegraded(state.mode, containers, recovery.recovering);
+  const translatorConnected = recovery.connectedContainerId !== null &&
+    recovery.connectedContainerId === containers.translator?.id;
+  // A Translator without an upstream stays up, so the containers being up is
+  // not enough to say that mining is running.
+  const running = isStackRunning(state.mode, containers) && translatorConnected;
+  const degraded = isDegraded(state.mode, containers, translatorConnected);
   const prepared = state.configured ? prepareServiceConfig(state.data) : null;
   const configurationIssues = prepared?.kind === 'needs-setup-review' ? prepared.issues : [];
   const isSovereignSolo = state.data?.miningMode === 'solo' && state.data?.mode === 'jd';
   const pools = state.data && !isSovereignSolo ? configuredPools(state.data) : [];
 
-  // JDC keeps its upstream while the Translator restarts, so a degraded
+  // JDC keeps its upstream while the Translator is away, so a degraded JD
   // stack still reports the pool JDC is connected to.
   const upstreamUp = running || degraded;
   if (!upstreamUp) {
     activePoolTracker.reset();
   }
 
-  const activePool = upstreamUp && state.mode && pools.length > 0
+  // Without JDC the pools are the Translator's own upstreams. Its log shows a
+  // lost pool only once it tries the next one, which can be a backoff later,
+  // so the last pool would read as active while it has none.
+  const activePool = (state.mode === 'jd' ? upstreamUp : running) && pools.length > 0
     ? await activePoolTracker.getActivePool(
       state.mode === 'jd' ? 'jdc' : 'translator',
       pools
@@ -673,17 +780,21 @@ async function getCurrentStatus(): Promise<StatusResponse> {
     activePoolAuthorityPublicKey: activePool ? pools[activePool.index]?.authority_public_key ?? null : null,
     configurationIssues,
     containers,
+    appStates: null,
   };
 }
 
 /**
- * GET /api/health - Health check
+ * GET /api/health - Tells that sv2-ui itself answers, and whether Docker does
+ * when sv2-ui uses it (`docker` is null when it does not).
+ *
+ * It says nothing about JDC or the Translator: it answers without a login,
+ * and what they report belongs behind one. `/api/status` has it.
  */
 app.get('/api/health', async (_req, res) => {
-  const dockerOk = await isDockerAvailable();
   res.json({
     status: 'ok',
-    docker: dockerOk,
+    docker: await stack.dockerAvailable(),
   });
 });
 
@@ -723,6 +834,7 @@ app.get('/api/status', async (_req, res) => {
           message: 'Your saved setup could not be read. It may be incomplete or corrupted, so it has not been changed. Reset setup to start over, or restore a backup.',
         }],
         containers: { translator: null, jdc: null },
+        appStates: null,
       };
       return res.json(response);
     }
@@ -777,7 +889,7 @@ const BUILD_INFO = readBuildInfo(process.env, __dirname);
 app.get('/api/version', (_req, res) => {
   const info: VersionInfo = {
     ...BUILD_INFO,
-    sv2AppsVersions: getSv2AppsVersions(),
+    sv2AppsVersions: stack.sv2AppsVersions(),
   };
   res.json(info);
 });
@@ -988,6 +1100,12 @@ app.get('/api/logs/diagnostics', requireAnyCapability('diagnostics'), async (_re
       undefined,
       () => stackBusyReason !== null,
     );
+    // What keeps JDC from getting templates from Bitcoin Core is not in the
+    // logs: JDC says it itself, and the banner follows what it said last.
+    const bitcoinCore = jdcObservation
+      ? bitcoinCoreDiagnostic(jdcObservation.state, jdcObservation.since, Date.now())
+      : null;
+    if (bitcoinCore) response.diagnostics.unshift(bitcoinCore);
     res.json(response);
   } catch (error) {
     console.error('Log diagnostics error:', error);
@@ -1174,7 +1292,7 @@ app.post('/api/stop', requireAnyCapability('lifecycle'), async (_req, res) => {
       console.error('Saved setup error while stopping services:', error.message);
     }
 
-    await stopStack();
+    await stopMiningStack();
     res.json({ success: true });
   } catch (error) {
     console.error('Stop error:', error);
@@ -1289,7 +1407,7 @@ app.post('/api/reset', requireAnyCapability('setup'), async (req, res) => {
     giveAttemptBack();
 
     // Stop containers first
-    await stopStack();
+    await stopMiningStack();
     // Reset is the explicit recovery action, including for unreadable setup.
     // A host-provisioned credential is owned by the host and only rewritten on
     // startup, so deleting it here would lock the operator out until restart.
@@ -1322,20 +1440,6 @@ app.post('/api/reset', requireAnyCapability('setup'), async (req, res) => {
     finishStackOperation('manual');
   }
 });
-
-/**
- * Get the URL for connecting to a container's API.
- * Uses container name on sv2-network (Docker) or localhost (development).
- */
-function getContainerUrl(containerName: string, port: number): string {
-  // In Docker, containers are on sv2-network and can be reached by name
-  // In development, containers expose ports on localhost
-  // Try container name first (works when sv2-ui is on sv2-network)
-  // The container name is the hostname on the Docker network
-  return process.env.NODE_ENV === 'production'
-    ? `http://${containerName}:${port}`
-    : `http://localhost:${port}`;
-}
 
 type MonitoringGlobal = {
   sv1_clients?: { total_clients: number; total_hashrate: number } | null;
@@ -1412,18 +1516,11 @@ async function fetchMonitoringJson<T>(
   context: MonitoringReadContext,
 ): Promise<T | null> {
   if (context.signal.aborted || context.budget.remainingItems < 0) return null;
-  try {
-    const response = await fetch(url, {
-      signal: AbortSignal.any([AbortSignal.timeout(5000), context.signal]),
-    });
-    if (!response.ok) {
-      await response.body?.cancel().catch(() => undefined);
-      return null;
-    }
-    return await readJsonWithLimit(response, MAX_MONITORING_RESPONSE_BYTES) as T;
-  } catch {
-    return null;
-  }
+  const read = await readMonitoringJson(url, {
+    signal: AbortSignal.any([AbortSignal.timeout(5000), context.signal]),
+    maxBytes: MAX_MONITORING_RESPONSE_BYTES,
+  });
+  return read?.ok ? read.body as T : null;
 }
 
 function combineMonitoringChannelPage<T>(
@@ -1497,13 +1594,19 @@ function sumShareCounter(
 
 async function getTelegramActivitySnapshot(): Promise<TelegramActivitySnapshot> {
   const status = await getCurrentStatus();
-  const translatorRestarting = isTelegramTranslatorRestarting(status);
+  const translatorReconnecting = isTelegramTranslatorReconnecting(status);
 
-  if (translatorRestarting || !status.running || !status.mode) {
+  if (translatorReconnecting || !status.running || !status.mode) {
     return {
-      unavailable: translatorRestarting || status.dockerError !== null,
+      unavailable: translatorReconnecting || status.dockerError !== null,
       dockerUnreachable: status.dockerError !== null,
       running: false,
+      // A stack whose services are up while the Translator is away is still
+      // the same stack: the pool it comes back on is compared with the one
+      // from before. One that stopped has no id.
+      stackId: status.degraded
+        ? getTelegramStackId(status.mode === 'jd', status.containers)
+        : null,
       poolName: status.poolName,
       activePoolIndex: status.activePoolIndex,
       hashrate: null,
@@ -1515,8 +1618,8 @@ async function getTelegramActivitySnapshot(): Promise<TelegramActivitySnapshot> 
   }
 
   const isJdMode = status.mode === 'jd';
-  const translatorUrl = `${getContainerUrl('sv2-translator', TRANSLATOR_MONITORING_PORT)}/api/v1`;
-  const jdcUrl = `${getContainerUrl('sv2-jdc', JDC_MONITORING_PORT)}/api/v1`;
+  const translatorUrl = `${stackConfig.translatorMonitoringUrl}/api/v1`;
+  const jdcUrl = stackConfig.jdcMonitoringUrl ? `${stackConfig.jdcMonitoringUrl}/api/v1` : null;
   const context: MonitoringReadContext = {
     signal: AbortSignal.timeout(TELEGRAM_SNAPSHOT_TIMEOUT_MS),
     budget: { remainingItems: TELEGRAM_SNAPSHOT_MAX_ITEMS },
@@ -1535,13 +1638,13 @@ async function getTelegramActivitySnapshot(): Promise<TelegramActivitySnapshot> 
     fetchMonitoringJson<MonitoringGlobal>(`${translatorUrl}/global`, context),
     fetchAllMonitoringChannels<MonitoringServerChannel>(`${translatorUrl}/server/channels`, context),
     fetchAllMonitoringItems<MonitoringSv1Client>(`${translatorUrl}/sv1/clients`, context),
-    isJdMode
+    isJdMode && jdcUrl
       ? fetchMonitoringJson<MonitoringGlobal>(`${jdcUrl}/global`, context)
       : Promise.resolve(null),
-    isJdMode
+    isJdMode && jdcUrl
       ? fetchAllMonitoringChannels<MonitoringServerChannel>(`${jdcUrl}/server/channels`, context)
       : Promise.resolve(null),
-    isJdMode
+    isJdMode && jdcUrl
       ? fetchAllMonitoringItems<MonitoringClient>(`${jdcUrl}/clients`, context)
       : Promise.resolve(null),
   ]);
@@ -1585,7 +1688,7 @@ async function getTelegramActivitySnapshot(): Promise<TelegramActivitySnapshot> 
     ? jdcClients.filter((client) => client.client_kind !== 'translator_proxy')
     : null;
 
-  if (minerClients && !overClientLimit) {
+  if (minerClients && !overClientLimit && jdcUrl) {
     const downstreamResponses = await mapWithConcurrency(
       minerClients,
       TELEGRAM_MONITORING_CONCURRENCY,
@@ -1676,17 +1779,26 @@ async function getTelegramActivitySnapshot(): Promise<TelegramActivitySnapshot> 
 }
 
 /**
- * Proxy requests to Translator monitoring API
+ * Proxy read-only requests to Translator monitoring API
  * This avoids CORS issues when the frontend is served from a different port
- * /translator-api/v1/global -> http://sv2-translator:9092/api/v1/global
+ * /translator-api/v1/global -> <translatorMonitoringUrl>/api/v1/global
  */
 app.use('/translator-api', async (req, res) => {
-  const targetUrl = `${getContainerUrl('sv2-translator', TRANSLATOR_MONITORING_PORT)}/api${req.url}`;
+  if (req.method !== 'GET' && req.method !== 'HEAD') {
+    return res.status(405).json({ error: 'Method not allowed' });
+  }
+  const targetUrl = buildMonitoringProxyUrl(stackConfig.translatorMonitoringUrl, req.url);
+  if (!targetUrl) {
+    return res.status(400).json({ error: 'Invalid monitoring API path' });
+  }
   try {
     const response = await fetch(targetUrl, {
       method: req.method,
       headers: { 'Content-Type': 'application/json' },
       signal: AbortSignal.timeout(5000),
+      // A monitoring API never redirects. Following one would hand whatever
+      // answers at another address to the dashboard.
+      redirect: 'error',
     });
     const data = await response.text();
     res.status(response.status).set('Content-Type', response.headers.get('Content-Type') || 'application/json').send(data);
@@ -1696,16 +1808,28 @@ app.use('/translator-api', async (req, res) => {
 });
 
 /**
- * Proxy requests to JDC monitoring API
- * /jdc-api/v1/global -> http://sv2-jdc:9091/api/v1/global
+ * Proxy read-only requests to JDC monitoring API
+ * /jdc-api/v1/global -> <jdcMonitoringUrl>/api/v1/global
  */
 app.use('/jdc-api', async (req, res) => {
-  const targetUrl = `${getContainerUrl('sv2-jdc', JDC_MONITORING_PORT)}/api${req.url}`;
+  if (req.method !== 'GET' && req.method !== 'HEAD') {
+    return res.status(405).json({ error: 'Method not allowed' });
+  }
+  if (!stackConfig.jdcMonitoringUrl) {
+    return res.status(404).json({ error: 'JDC monitoring is not configured' });
+  }
+  const targetUrl = buildMonitoringProxyUrl(stackConfig.jdcMonitoringUrl, req.url);
+  if (!targetUrl) {
+    return res.status(400).json({ error: 'Invalid monitoring API path' });
+  }
   try {
     const response = await fetch(targetUrl, {
       method: req.method,
       headers: { 'Content-Type': 'application/json' },
       signal: AbortSignal.timeout(5000),
+      // A monitoring API never redirects. Following one would hand whatever
+      // answers at another address to the dashboard.
+      redirect: 'error',
     });
     const data = await response.text();
     res.status(response.status).set('Content-Type', response.headers.get('Content-Type') || 'application/json').send(data);
@@ -1722,10 +1846,11 @@ app.get('*', (_req, res) => {
 });
 
 /**
- * JD mode only: restart a Translator that stopped while JDC keeps running,
- * without touching JDC. Runs more often than the auto-start reconciler so
- * SV1 firmware reconnects within seconds after JDC switches pools, and only
- * takes the stack lock when it actually restarts the Translator.
+ * Check whether the Translator can serve SV1 miners, in both modes, and in JD
+ * mode restart one that stopped while JDC keeps running, without touching
+ * JDC. Runs more often than the auto-start reconciler so a lost upstream and
+ * its return show within seconds, and only takes the stack lock when it
+ * actually restarts the Translator.
  */
 async function recoverTranslator(): Promise<void> {
   if (translatorRecoveryCheckRunning || stackBusyReason || isShuttingDown) return;
@@ -1733,29 +1858,42 @@ async function recoverTranslator(): Promise<void> {
 
   try {
     const state = await loadState();
-    if (!state.configured || !state.data || !state.shouldBeRunning || state.mode !== 'jd') {
+    if (!state.configured || !state.data || !state.shouldBeRunning || !state.mode) {
       translatorRecovery.observe({ kind: 'not-applicable' }, Date.now());
+      jdcObservation = null;
       return;
     }
 
-    const containers = await getStackStatus('jd');
-    if (isStackRunning('jd', containers)) {
-      translatorRecovery.observe({ kind: 'up' }, Date.now());
+    // JDC is asked here because this runs every few seconds: one that lost the
+    // node has to count as stopped by the time the dashboard, Telegram and the
+    // auto-start reconciler look at the stack.
+    const observed = await getStackStatus(state.mode);
+    const jdcUrl = stackConfig.jdcMonitoringUrl;
+    jdcObservation = jdcUrl
+      ? await observeJdc(state.mode, observed, () => readAppState(jdcUrl), jdcObservation, Date.now())
+      : null;
+    const containers = withJdcWithoutNodeStopped(observed, jdcObservation);
+    const stopped = isOnlyTranslatorStopped(state.mode, containers);
+    if (!stopped && !isStackRunning(state.mode, containers)) {
+      // More than the Translator is down: the auto-start reconciler restarts
+      // the whole stack.
+      translatorRecovery.observe({ kind: 'not-applicable' }, Date.now());
       return;
     }
-    if (!isOnlyTranslatorStopped('jd', containers)) {
-      // JDC is down too: the auto-start reconciler restarts the whole stack.
-      translatorRecovery.observe({ kind: 'not-applicable' }, Date.now());
+    if (!stopped && containers.translator &&
+      await isTranslatorReady(stackConfig.translatorMonitoringUrl)) {
+      translatorRecovery.observe({ kind: 'up', containerId: containers.translator.id }, Date.now());
       return;
     }
 
     // JDC listens for downstreams once it has an upstream or mines solo.
     const pools = configuredPools(state.data);
-    const jdcHasUpstream = state.data.miningMode === 'solo' || (pools.length > 0 && (
+    const upstreamReady = state.mode !== 'jd' || state.data.miningMode === 'solo' || (pools.length > 0 && (
       await activePoolTracker.getActivePool('jdc', pools) !== null ||
       activePoolTracker.isSoloFallback('jdc', pools)
     ));
-    translatorRecovery.observe({ kind: 'down', jdcHasUpstream }, Date.now());
+    translatorRecovery.observe({ kind: 'down', stopped, upstreamReady }, Date.now());
+    // Only a stopped Translator is restarted, which only happens in JD mode.
     if (!translatorRecovery.restartDue()) return;
 
     // Setup review and configuration drift need the full restart path.
@@ -1786,7 +1924,7 @@ async function recoverTranslator(): Promise<void> {
     if (!beginStackOperation('translator-restart')) return;
     try {
       // A manual stop or restart may have finished since the check above.
-      if (!isOnlyTranslatorStopped('jd', await getStackStatus('jd'))) return;
+      if (!isOnlyTranslatorStopped('jd', await getStackContainers('jd'))) return;
 
       translatorRecovery.recordRestart();
       console.log('Translator recovery: Translator stopped while JDC is running. Restarting Translator only...');
@@ -1842,11 +1980,10 @@ async function startServer(): Promise<void> {
   const httpServer = app.listen(PORT, () => {
     const addr = httpServer.address();
     const listenPort = typeof addr === 'object' && addr ? addr.port : PORT;
-    const dockerConnection = getDockerConnectionInfo();
 
     console.log(`sv2-ui server running on http://localhost:${listenPort}`);
     console.log(`Config directory: ${CONFIG_DIR}`);
-    console.log(`Docker: ${dockerConnection.endpoint} (${dockerConnection.source})`);
+    for (const line of stack.describe()) console.log(line);
 
     if (process.env.NODE_ENV === 'production') {
       console.log('');
@@ -1868,14 +2005,7 @@ async function startServer(): Promise<void> {
       console.warn('Could not restrict config directory permissions:', error);
     });
 
-    // Keep configured mining services running across app/system restarts.
-    void autoStart.reconcile();
-    setInterval(() => {
-      void autoStart.reconcile();
-    }, AUTO_START_RETRY_INTERVAL_MS);
-    setInterval(() => {
-      void recoverTranslator();
-    }, TRANSLATOR_RECOVERY_INTERVAL_MS);
+    stack.follow();
 
     // Telegram notifications run in the local backend, so they keep working
     // while the browser UI is closed.
@@ -1891,7 +2021,8 @@ void startServer().catch((error) => {
   process.exit(1);
 });
 
-// Graceful shutdown: stop mining containers when sv2-ui exits
+// Graceful shutdown. What it means for the mining services depends on who
+// runs them.
 let isShuttingDown = false;
 
 async function shutdown(signal: string) {
@@ -1903,19 +2034,7 @@ async function shutdown(signal: string) {
     telegramMonitorTimer = null;
   }
 
-  // Mining stops below. Tell Telegram first, but don't hold up the shutdown.
-  await Promise.race([
-    telegramService.notifyShutdown().catch(() => undefined),
-    new Promise((resolve) => setTimeout(resolve, TELEGRAM_SHUTDOWN_NOTICE_TIMEOUT_MS)),
-  ]);
-
-  console.log(`\n${signal} received. Stopping mining containers...`);
-  try {
-    await stopStack();
-    console.log('Mining containers stopped.');
-  } catch {
-    // Docker may not be available, that's fine
-  }
+  await stack.shutdown(signal);
   process.exit(0);
 }
 

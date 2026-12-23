@@ -2,31 +2,46 @@ import type { DiagnosisRetryDecision } from './logs/parsers.js';
 
 /**
  * Checks to wait before each further Translator restart: the first restart
- * happens on the check that finds it down, later ones after 1, 2, then 3
- * checks. JDC only listens for downstreams once it is connected upstream, so
- * a Translator restarted while JDC is still switching pools exits again.
+ * happens on the check that finds it stopped, later ones after 1, 2, then 3
+ * checks. A Translator that stops again right after a restart has a problem a
+ * restart does not fix, and each restart removes the container and its logs.
  */
 const RESTART_BACKOFF_CHECKS = [1, 2, 3];
 
 /**
- * Consecutive checks a restarted Translator must be seen up before recovery
- * ends. When JDC is not listening, the Translator exits a few seconds after
- * starting, which a single check can miss.
+ * Consecutive checks the Translator must be seen connected before recovery
+ * ends, so that one failing again right after it connects keeps its backoff.
  */
 const CONFIRM_UP_CHECKS = 2;
 
-/** How long the Translator may stay down while JDC is connected upstream. */
-export const TRANSLATOR_FAILING_AFTER_MS = 60_000;
+/**
+ * How long the Translator may stay without an upstream that is ready for it.
+ * tProxy waits up to a minute before it tries its upstreams again, so a shorter
+ * time would report an outage for a Translator that is about to reconnect.
+ */
+export const TRANSLATOR_FAILING_AFTER_MS = 2 * 60_000;
 
 export type TranslatorObservation =
-  | { kind: 'up' }
-  | { kind: 'down'; jdcHasUpstream: boolean }
-  // Not JD mode, not meant to be running, or JDC is down: the full stack
+  // Running and connected to its upstream.
+  | { kind: 'up'; containerId: string }
+  | {
+      kind: 'down';
+      /** The container exited; false when it runs without an upstream. */
+      stopped: boolean;
+      /** JD mode: JDC has an upstream, so it accepts the Translator. Always true without JDC. */
+      upstreamReady: boolean;
+    }
+  // Not meant to be running, or JDC is down in JD mode: the full stack
   // restart owns recovery then.
   | { kind: 'not-applicable' };
 
 export type TranslatorRecoveryStatus = {
-  recovering: boolean;
+  /**
+   * The Translator container last confirmed connected to its upstream, null
+   * while it is not. An id rather than a flag, so that a container created
+   * since the last check is not taken for the one that was connected.
+   */
+  connectedContainerId: string | null;
   downForSecs: number | null;
   failing: boolean;
 };
@@ -40,13 +55,17 @@ export type TranslatorGateDecision = {
 };
 
 /**
- * Tracks a Translator that stopped while JDC keeps running, across restart
- * attempts, so the dashboard can tell a short reconnect from a Translator
- * that keeps failing.
+ * Tracks a Translator that cannot serve SV1 miners, either stopped while JDC
+ * keeps running or running without an upstream, so the dashboard can tell a
+ * short reconnect from an outage. It also paces the restarts of a stopped one.
  */
 export class TranslatorRecovery {
+  private connectedContainerId: string | null = null;
   private downSince: number | null = null;
   private failingSince: number | null = null;
+  /** The last check that found the Translator down. */
+  private lastDownAt: number | null = null;
+  private stopped = false;
   private restarts = 0;
   private checksUntilRestart = 0;
   private upChecks = 0;
@@ -61,22 +80,31 @@ export class TranslatorRecovery {
     }
 
     if (observation.kind === 'up') {
-      if (this.downSince === null) return;
-      this.upChecks += 1;
-      if (this.upChecks >= CONFIRM_UP_CHECKS) this.reset();
+      if (this.downSince !== null) {
+        this.upChecks += 1;
+        if (this.upChecks < CONFIRM_UP_CHECKS) return;
+        this.reset();
+      }
+      this.connectedContainerId = observation.containerId;
       return;
     }
 
+    this.connectedContainerId = null;
     this.upChecks = 0;
     this.downSince ??= now;
+    this.lastDownAt = now;
+    this.stopped = observation.stopped;
     // A Translator failing to reach JDC is expected while JDC has no
-    // upstream; only time spent down after JDC connected counts as failing.
-    this.failingSince = observation.jdcHasUpstream ? (this.failingSince ?? now) : null;
-    if (this.checksUntilRestart > 0) this.checksUntilRestart -= 1;
+    // upstream; only time spent down while its upstream is ready counts as
+    // failing.
+    this.failingSince = observation.upstreamReady ? (this.failingSince ?? now) : null;
+    // Only checks that find it stopped count: one that runs without an
+    // upstream reconnects by itself, and restarting it would not help.
+    if (this.stopped && this.checksUntilRestart > 0) this.checksUntilRestart -= 1;
   }
 
   restartDue(): boolean {
-    return this.downSince !== null && this.upChecks === 0 && this.checksUntilRestart === 0;
+    return this.stopped && this.upChecks === 0 && this.checksUntilRestart === 0;
   }
 
   recordRestart(): void {
@@ -87,9 +115,10 @@ export class TranslatorRecovery {
 
   status(now: number): TranslatorRecoveryStatus {
     return {
-      recovering: this.downSince !== null,
+      connectedContainerId: this.connectedContainerId,
       downForSecs: this.downSince === null ? null : Math.floor((now - this.downSince) / 1000),
-      failing: this.failingSince !== null && now - this.failingSince >= TRANSLATOR_FAILING_AFTER_MS,
+      failing: this.failingSince !== null &&
+        this.failingUntil(now) - this.failingSince >= TRANSLATOR_FAILING_AFTER_MS,
     };
   }
 
@@ -127,9 +156,24 @@ export class TranslatorRecovery {
     return { allowed: true, message: null };
   }
 
+  /**
+   * Up to when the time without an upstream counts. While a first check has
+   * found the Translator connected and the next one has yet to confirm it,
+   * that is the last check that found it down: an outage must not be declared
+   * in the seconds it takes to confirm that it is over. The time is not given
+   * back either, so a Translator that loses its upstream again right after
+   * each time it connects is still reported.
+   */
+  private failingUntil(now: number): number {
+    return this.upChecks > 0 && this.lastDownAt !== null ? this.lastDownAt : now;
+  }
+
   private reset(): void {
+    this.connectedContainerId = null;
     this.downSince = null;
     this.failingSince = null;
+    this.lastDownAt = null;
+    this.stopped = false;
     this.restarts = 0;
     this.checksUntilRestart = 0;
     this.upChecks = 0;

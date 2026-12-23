@@ -35,6 +35,7 @@ import { useAuth } from '@/hooks/useAuth';
 import { useSetupStatus } from '@/hooks/useSetupStatus';
 import { useConnectionStatus } from '@/hooks/useConnectionStatus';
 import { useLogDiagnostics } from '@/hooks/useLogDiagnostics';
+import { describeAppStates } from '@/lib/appStateNotices';
 import { clearDashboardClientState } from '@/lib/dashboardState';
 import { canShowWorkerBestDiff, sv1BestDiffByChannel, tileMetricEntries } from '@/lib/dashboardTileMetrics';
 import { getKnownPoolForConfig, getMovedPresetPools, hasSameEndpoint, withCurrentPresetEndpoints } from '@/lib/pools';
@@ -51,9 +52,10 @@ const RANGE_DESCRIPTIONS: Record<TimeRange, string> = {
 const BITCOIN_CORE_DISCONNECTED_CODE = 'jdc-bitcoin-core-disconnected';
 const SETUP_TARGET_STEP_STORAGE_KEY = 'sv2-ui-setup-target-step';
 const SETUP_REVIEW_STORAGE_KEY = 'sv2-ui-setup-review';
-// A Translator restart after a JDC pool switch usually takes a few seconds;
-// the header covers that, the banner only appears if it lasts longer.
-const TRANSLATOR_BANNER_DELAY_SECS = 15;
+// After a pool switch the Translator waits about 10 seconds before it
+// reconnects; the header covers that, the banner only appears if it lasts
+// longer.
+const TRANSLATOR_BANNER_DELAY_SECS = 30;
 
 /**
  * Restarts mining from the dashboard. JDC and the Translator only try the
@@ -128,6 +130,7 @@ export function UnifiedDashboard() {
     poolName: configPoolName,
     configurationIssues,
     isBackendError,
+    appStates,
   } = useSetupStatus();
 
   // Header connection status (shared with Settings via hook)
@@ -162,11 +165,13 @@ export function UnifiedDashboard() {
   const translatorDown = !translatorHealthLoading && !translatorHealthy;
   const jdcDown = isJdMode && !jdcHealthLoading && !jdcHealthy;
   const showError = poolError || translatorDown || jdcDown;
-  // A degraded JD stack is still mining through JDC. Offering Start Mining
-  // there would recreate JDC and send it back to the primary pool.
+  // A degraded stack has its containers up: in JD mode JDC is still mining,
+  // and the Translator reconnects by itself. Offering Start Mining there
+  // would recreate them.
   const configuredButStopped = capabilities.lifecycle && isConfigured && !isRunning && !isDegraded;
-  // JDC is connected while the Translator is down: SV1 firmware is offline.
-  const translatorOutage = isDegraded && connectionStatus === 'degraded';
+  // The Translator is stopped or has no upstream: SV1 firmware is offline. In
+  // JD mode only once JDC is connected, which the header reports as degraded.
+  const translatorOutage = isDegraded && (!isJdMode || connectionStatus === 'degraded');
   // JDC and the Translator only go back to the primary pool after a restart.
   const onFallbackPool = activePoolIndex !== null && activePoolIndex > 0;
   const fallbackPoolLabel = getKnownPoolForConfig(
@@ -174,8 +179,9 @@ export function UnifiedDashboard() {
       ? { address: activePoolAddress, port: activePoolPort, authority_public_key: activePoolAuthorityPublicKey }
       : undefined,
   )?.name ?? activePoolAddress ?? 'a fallback pool';
+  const appStateNotices = describeAppStates(appStates, isRunning);
   const showTranslatorFailing = translatorOutage && headerTranslatorFailing;
-  const showTranslatorRestarting = translatorOutage && !headerTranslatorFailing &&
+  const showTranslatorReconnecting = translatorOutage && !headerTranslatorFailing &&
     (degradedForSecs ?? 0) >= TRANSLATOR_BANNER_DELAY_SECS;
   const configurationIssue = configurationIssues[0] ?? null;
   const canReviewConfiguration = capabilities.setup &&
@@ -538,7 +544,7 @@ export function UnifiedDashboard() {
       activePoolIndex={activePoolIndex ?? undefined}
       uptime={uptime}
       translatorFailing={headerTranslatorFailing}
-      canManageLifecycle={capabilities.lifecycle}
+      logsInSettings={capabilities.logs}
     >
       {/* Backend connection error banner */}
       {isBackendError && (
@@ -696,39 +702,38 @@ export function UnifiedDashboard() {
         </Alert>
       )}
 
-      {/* Translator down while JDC keeps mining (JD mode) */}
-      {!configurationIssue && !capabilities.lifecycle && (showTranslatorRestarting || showTranslatorFailing) && (
-        <Alert variant={showTranslatorFailing ? 'destructive' : 'warning'}>
+      {/* What the Translator and JDC say about themselves, when sv2-ui does not run them */}
+      {!configurationIssue && appStateNotices.map((notice) => (
+        <Alert key={notice.app} variant={notice.variant}>
           <div className="flex flex-col gap-1">
-            <AlertTitle>
-              {showTranslatorFailing ? 'The Translator is still unreachable' : 'The Translator is unreachable'}
-            </AlertTitle>
-            <span>
-              {showTranslatorFailing
-                ? "Miners on SV2 firmware keep mining through JDC, but miners on SV1 firmware can't connect. Check the Translator service on your host."
-                : 'Miners on SV2 firmware keep mining through JDC. Miners on SV1 firmware will reconnect once the Translator is back.'}
-            </span>
+            <AlertTitle>{notice.title}</AlertTitle>
+            <span>{notice.detail}</span>
           </div>
         </Alert>
-      )}
-      {!configurationIssue && capabilities.lifecycle && showTranslatorRestarting && (
+      ))}
+      {/* Translator stopped or without an upstream (both modes). An application
+          sv2-ui does not run gives its own reason above instead. */}
+      {!configurationIssue && !appStates && showTranslatorReconnecting && (
         <Alert variant="warning">
           <div className="flex flex-col gap-1">
-            <AlertTitle>The Translator is restarting</AlertTitle>
+            <AlertTitle>The Translator is reconnecting</AlertTitle>
             <span>
-              Miners on SV2 firmware keep mining through JDC. Miners on SV1 firmware
-              reconnect automatically once the Translator is back.
+              {isJdMode
+                ? 'Miners on SV2 firmware keep mining through JDC. Miners on SV1 firmware reconnect automatically once the Translator is back.'
+                : 'Miners reconnect automatically once the Translator has reached a pool.'}
             </span>
           </div>
         </Alert>
       )}
-      {!configurationIssue && capabilities.lifecycle && showTranslatorFailing && (
+      {!configurationIssue && !appStates && showTranslatorFailing && (
         <Alert variant="destructive">
           <div className="flex flex-col gap-1">
-            <AlertTitle>The Translator keeps stopping</AlertTitle>
+            <AlertTitle>The Translator is offline</AlertTitle>
             <span>
-              Miners on SV2 firmware keep mining through JDC, but miners on SV1 firmware
-              can't connect. The Translator is restarted automatically;{' '}
+              {isJdMode
+                ? "Miners on SV2 firmware keep mining through JDC, but miners on SV1 firmware can't connect."
+                : "It has not reached a pool for over two minutes, so miners can't connect."}
+              {' '}The Translator keeps retrying;{' '}
               {capabilities.logs
                 ? 'check its logs in Settings → Logs if this continues.'
                 : 'check the Translator service if this continues.'}
@@ -738,7 +743,7 @@ export function UnifiedDashboard() {
       )}
 
       {/* Connection Error Banner (not configured or unknown error) */}
-      {!configurationIssue && !dockerError && (startError || (showError && !configuredButStopped && !isDegraded && diagnostics.length === 0)) && (
+      {!configurationIssue && !dockerError && (startError || (showError && !configuredButStopped && !isDegraded && diagnostics.length === 0 && appStateNotices.length === 0)) && (
         <Alert variant="destructive">
           <p>
             {startError || (capabilities.diagnostics

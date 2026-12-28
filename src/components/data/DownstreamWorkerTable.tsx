@@ -116,8 +116,10 @@ function isTelemetryNumber(value: number | null | undefined): value is number {
   return typeof value === 'number' && Number.isFinite(value);
 }
 
-function getTelemetryText(value: string | null | undefined) {
-  const trimmed = value?.trim();
+// Parsed JSON is not checked against its TypeScript type: only strings are kept.
+export function getTelemetryText(value: unknown) {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
   return trimmed || null;
 }
 

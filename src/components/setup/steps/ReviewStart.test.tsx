@@ -69,3 +69,25 @@ test('only a 4xx answer means the server left the running setup unchanged', () =
   assert.equal(setupLeftUnchanged(500), false);
   assert.equal(setupLeftUnchanged(502), false);
 });
+
+test('review names the pools the Translator aggregates channels for', () => {
+  const dmnd = { name: 'DMND', address: 'mining.dmnd.work', port: 20000, authority_public_key: '9c44K6QVizyPWb9xfeqhckFRosxWwB3EfytGa4CfTdD526qb2QV', user_identity: 'pplns-password' };
+  const render = (setup: SetupData) => renderToStaticMarkup(
+    <QueryClientProvider client={new QueryClient()}>
+      <ReviewStart
+        data={setup}
+        updateData={() => {}}
+        onNext={() => {}}
+        onBack={() => {}}
+        onComplete={() => {}}
+        onGoToStep={() => {}}
+      />
+    </QueryClientProvider>,
+  );
+
+  assert.doesNotMatch(render(data), /Translator aggregation is enabled/);
+  assert.match(
+    render({ ...data, mode: 'no-jd', fallbackPools: [dmnd] }),
+    /Translator aggregation is enabled for compatibility\s+with DMND\./,
+  );
+});

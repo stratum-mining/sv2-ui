@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import type { PoolConfig, SetupData } from '@sv2-ui/shared';
+import { shouldAggregateTranslatorChannels, type PoolConfig, type SetupData } from '@sv2-ui/shared';
 import {
   ALL_KNOWN_POOLS,
   POOL_MINING_JD,
@@ -281,4 +281,14 @@ test('getDuplicatePoolEndpointIndexes flags every pool sharing an endpoint', () 
 
   assert.deepEqual([...getDuplicatePoolEndpointIndexes(pools)].sort(), [0, 2],
     'same address (case-insensitive) and port is a duplicate; a different port is not');
+});
+
+// The aggregation rule in @sv2-ui/shared holds its own copy of these presets'
+// addresses and keys, so a preset that moves must move there too.
+test('only the Braiins Pool and DMND presets aggregate Translator channels', () => {
+  const aggregating = ALL_KNOWN_POOLS
+    .filter((pool) => shouldAggregateTranslatorChannels(knownPoolToConfig(pool)))
+    .map((pool) => pool.id);
+
+  assert.deepEqual(aggregating, ['braiins', 'dmnd']);
 });

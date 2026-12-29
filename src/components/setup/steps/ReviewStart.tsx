@@ -5,7 +5,7 @@ import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { Alert } from "@/components/ui/alert";
 import { MinerConnectionInfo } from "../MinerConnectionInfo";
 import { ConfigurationEditor } from "@/components/settings/ConfigurationEditor";
-import { shouldAggregateTranslatorChannelsForPools } from "../poolRules";
+import { shouldAggregateTranslatorChannels } from "../poolRules";
 import { isBitcoinSocketError } from "@/lib/bitcoinSocketErrors";
 import { clearDashboardClientState } from "@/lib/dashboardState";
 
@@ -62,11 +62,11 @@ export function ReviewStart({ data, updateData, onComplete, onGoToStep, onSubmit
 
   const isJdMode = data.mode === "jd";
   const isSoloMode = data.miningMode === "solo";
-  const isAggregatedTproxy =
-    !isSoloMode && shouldAggregateTranslatorChannelsForPools([
-      data.pool,
-      ...(data.fallbackPools ?? []),
-    ]);
+  const aggregatingPoolNames = isSoloMode
+    ? []
+    : [data.pool, ...(data.fallbackPools ?? [])].flatMap((pool) => (
+      pool && shouldAggregateTranslatorChannels(pool) ? [pool.name] : []
+    ));
   const showBitcoinSetupButton = isJdMode && isBitcoinSocketError(error);
 
   // Start Mining stays pinned at the bottom, so a start error can appear out of view.
@@ -219,11 +219,12 @@ export function ReviewStart({ data, updateData, onComplete, onGoToStep, onSubmit
           saveLabel="Save"
           onEditingChange={setIsEditing}
         />
-        {isAggregatedTproxy && (
+        {aggregatingPoolNames.length > 0 && (
           <Alert variant="warning" className="text-xs leading-relaxed">
-            Translator aggregation is enabled for Braiins compatibility.
+            Translator aggregation is enabled for compatibility
+            with {aggregatingPoolNames.join(" and ")}.
             The Translator Proxy will aggregate all SV1 workers into one
-            single SV2 upstream channel, so the Braiins Pool dashboard
+            single SV2 upstream channel, so pool dashboards
             will not track workers individually.
           </Alert>
         )}

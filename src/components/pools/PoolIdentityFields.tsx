@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Alert } from '@/components/ui/alert';
 import { FieldError } from '@/components/ui/field-error';
 import {
-  shouldAggregateTranslatorChannels,
+  isBraiinsPool,
   type BitcoinNetwork,
   type MiningMode,
   type PoolConfig,
@@ -68,7 +68,7 @@ export function PoolIdentityFields({
     ? getBitcoinAddressPlaceholder(network)
     : isDmndPool ? 'PPLNS password' : isLuxorPool ? 'subaccount' : 'username.worker1';
   const error = getPoolIdentityError(pool, miningMode, network);
-  const showBraiinsUsernameWarning = miningMode !== 'solo' && shouldAggregateTranslatorChannels(pool);
+  const showBraiinsUsernameWarning = miningMode !== 'solo' && isBraiinsPool(pool);
 
   return (
     <div>

@@ -75,6 +75,15 @@ export const POOL_MINING_JD: KnownPool[] = [
 
 export const SOLO_POOLS: KnownPool[] = [
   {
+    id: 'atlaspool',
+    name: 'AtlasPool',
+    address: 'solo.atlaspool.io',
+    port: 3336,
+    authority_public_key: '9cSLpat3tNhdo7hRWszLwgcsSGTgNZfKyU8xWpd95KXZor7J9nW',
+    description: 'AtlasPool',
+    logoUrl: '/atlaspool-logo.png',
+  },
+  {
     id: 'blitzpool',
     name: 'Blitzpool',
     address: 'blitzpool.yourdevice.ch',
@@ -95,6 +104,16 @@ export const SOLO_POOLS: KnownPool[] = [
     previousEndpoints: [
       { address: 'sv2solo.ckpool.org', port: 3336, authority_public_key: '9anrRNhBh7869XtNnFcCuGBRZP51E635qGbu457J5kHdszhfRc3' },
     ],
+  },
+  {
+    id: 'molepool',
+    name: 'Molepool',
+    address: 'eu.molepool.com',
+    port: 24450,
+    authority_public_key: '9cNNcqsegQA26vBKHYJwrjqSorU4GrrYQ4cBsFQvpB8L4dgUKMU',
+    description: 'Molepool',
+    logoUrl: '/molepool-logo.png',
+    invertLogoInDarkMode: true,
   },
   {
     id: 'nexuspool',

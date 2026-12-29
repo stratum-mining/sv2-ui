@@ -3,11 +3,11 @@ import type { SetupData } from './types.js';
 export const BITCOIN_PROBE_IMAGE = 'node:24-alpine';
 
 export const SV2_APP_IMAGES = {
-  // Pinned to the sv2-apps v0.10.0-rc.1 release candidate tags and their multi-arch index digests.
-  translatorNoJd: 'stratumv2/translator_sv2:v0.10.0-rc.1@sha256:12721b761edf6820628b668749cc6ed749b0cdcd426808f84a711732162f9c20',
+  // Pinned to the sv2-apps v0.10.0 release tags and their multi-arch index digests.
+  translatorNoJd: 'stratumv2/translator_sv2:v0.10.0@sha256:f3e45117e2e21da4aa6c9891577988ae39ca192f656bf3ef50d28ecbdca4f4c4',
   jd: {
-    jdc: 'stratumv2/jd_client_sv2:v0.10.0-rc.1@sha256:6462e0b9119cb2d99c3c4ec5af1e7b7d02e4b4790fb04aed546119101f5f847c',
-    translator: 'stratumv2/translator_sv2:v0.10.0-rc.1@sha256:12721b761edf6820628b668749cc6ed749b0cdcd426808f84a711732162f9c20',
+    jdc: 'stratumv2/jd_client_sv2:v0.10.0@sha256:20538a7a33e21b8676d8cacfd0275f893c4d6096471316accb82783875be56d5',
+    translator: 'stratumv2/translator_sv2:v0.10.0@sha256:f3e45117e2e21da4aa6c9891577988ae39ca192f656bf3ef50d28ecbdca4f4c4',
   },
 } as const satisfies {
   translatorNoJd: string;

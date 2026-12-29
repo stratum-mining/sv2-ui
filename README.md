@@ -336,9 +336,9 @@ sv2-ui/
 
 ## Docker Images Used
 
-`sv2-ui` uses `stratumv2/translator_sv2:v0.10.0-rc.1` for no-JD stacks. JD stacks use `stratumv2/jd_client_sv2:v0.10.0-rc.1` and `stratumv2/translator_sv2:v0.10.0-rc.1`.
+`sv2-ui` uses `stratumv2/translator_sv2:v0.10.0` for no-JD stacks. JD stacks use `stratumv2/jd_client_sv2:v0.10.0` and `stratumv2/translator_sv2:v0.10.0`.
 
-This release candidate pins all sv2-apps image tags and their multi-arch image digests in `shared/src/images.ts`, so Docker only runs the exact images that were reviewed for it.
+This release pins all sv2-apps image tags and their multi-arch image digests in `shared/src/images.ts`, so Docker only runs the exact images that were reviewed for this release.
 
 ## Bitcoin Core IPC Support
 

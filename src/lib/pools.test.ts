@@ -22,10 +22,51 @@ import {
 } from './pools';
 import { isValidPoolAuthorityPubkey } from './utils';
 
-test('solo pool presets are sorted alphabetically', () => {
-  const names = SOLO_POOLS.map((pool) => pool.name);
+test('pool presets are sorted alphabetically in every list', () => {
+  for (const presets of [POOL_MINING_NO_JD, POOL_MINING_JD, SOLO_POOLS]) {
+    const names = presets.map((pool) => pool.name);
 
-  assert.deepEqual(names, [...names].sort((a, b) => a.localeCompare(b)));
+    assert.deepEqual(names, [...names].sort((a, b) => a.localeCompare(b)));
+  }
+});
+
+test('AtlasPool preset matches its SV2 solo endpoint', () => {
+  const atlasPool = SOLO_POOLS.find((pool) => pool.id === 'atlaspool');
+
+  assert.ok(atlasPool);
+  assert.deepEqual(knownPoolToConfig(atlasPool), {
+    name: 'AtlasPool',
+    address: 'solo.atlaspool.io',
+    port: 3336,
+    authority_public_key: '9cSLpat3tNhdo7hRWszLwgcsSGTgNZfKyU8xWpd95KXZor7J9nW',
+    user_identity: '',
+  });
+  assert.equal(
+    `stratum2+tcp://${atlasPool.address}:${atlasPool.port}/${atlasPool.authority_public_key}`,
+    'stratum2+tcp://solo.atlaspool.io:3336/9cSLpat3tNhdo7hRWszLwgcsSGTgNZfKyU8xWpd95KXZor7J9nW',
+  );
+  assert.equal(isValidPoolAuthorityPubkey(atlasPool.authority_public_key), true);
+  assert.equal(atlasPool.logoUrl, '/atlaspool-logo.png');
+});
+
+test('Molepool preset matches its SV2 solo endpoint', () => {
+  const molepool = SOLO_POOLS.find((pool) => pool.id === 'molepool');
+
+  assert.ok(molepool);
+  assert.deepEqual(knownPoolToConfig(molepool), {
+    name: 'Molepool',
+    address: 'eu.molepool.com',
+    port: 24450,
+    authority_public_key: '9cNNcqsegQA26vBKHYJwrjqSorU4GrrYQ4cBsFQvpB8L4dgUKMU',
+    user_identity: '',
+  });
+  assert.equal(
+    `stratum2+tcp://${molepool.address}:${molepool.port}/${molepool.authority_public_key}`,
+    'stratum2+tcp://eu.molepool.com:24450/9cNNcqsegQA26vBKHYJwrjqSorU4GrrYQ4cBsFQvpB8L4dgUKMU',
+  );
+  assert.equal(isValidPoolAuthorityPubkey(molepool.authority_public_key), true);
+  assert.equal(molepool.logoUrl, '/molepool-logo.png');
+  assert.equal(molepool.invertLogoInDarkMode, true);
 });
 
 test('Luxor preset matches its SV2 pool endpoint', () => {
@@ -114,9 +155,11 @@ const SHIPPED_PRESET_ENDPOINTS = [
   { id: 'dmnd', address: 'mining.dmnd.work', port: 20000, authority_public_key: '9c44K6QVizyPWb9xfeqhckFRosxWwB3EfytGa4CfTdD526qb2QV' },
   { id: 'luxor', address: 'btc.global.luxor.tech', port: 3336, authority_public_key: '9bA1R6ivFffPEStQjve97aDYMeBbbyu4RHwzgTL56pntFzKyCpi' },
   { id: 'sri-solo', address: '75.119.150.111', port: 3333, authority_public_key: '9auqWEzQDVyd2oe1JVGFLMLHZtCo2FFqZwtKA5gd9xbuEu7PH72' },
+  { id: 'atlaspool', address: 'solo.atlaspool.io', port: 3336, authority_public_key: '9cSLpat3tNhdo7hRWszLwgcsSGTgNZfKyU8xWpd95KXZor7J9nW' },
   { id: 'blitzpool', address: 'blitzpool.yourdevice.ch', port: 3333, authority_public_key: '9bCoFxTszKCuffyywH5uS5o6WcU4vsjTH2axxc7wE86y2HhvULU' },
   { id: 'ckpool', address: 'sv2solo.ckpool.org', port: 3336, authority_public_key: '9anrRNhBh7869XtNnFcCuGBRZP51E635qGbu457J5kHdszhfRc3' },
   { id: 'ckpool', address: 'stratum.ckpool.org', port: 3336, authority_public_key: '9anrRNhBh7869XtNnFcCuGBRZP51E635qGbu457J5kHdszhfRc3' },
+  { id: 'molepool', address: 'eu.molepool.com', port: 24450, authority_public_key: '9cNNcqsegQA26vBKHYJwrjqSorU4GrrYQ4cBsFQvpB8L4dgUKMU' },
   { id: 'nexuspool', address: 'nexuspool.io', port: 3350, authority_public_key: '9amd6GUzTaGXASESCa75c9Rx3vWYihRyLUAE3Vrmqwgm3T9jtxN' },
   { id: 'nexuspool', address: 'solo.nexuspool.io', port: 3350, authority_public_key: '9amd6GUzTaGXASESCa75c9Rx3vWYihRyLUAE3Vrmqwgm3T9jtxN' },
   { id: 'publicpool', address: 'public-pool.io', port: 3333, authority_public_key: '9c4zpyJ2ndm4e8sP2uNc1VNCGxYjqaxWS6wUCjk8zFj6njFquH6' },

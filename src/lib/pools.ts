@@ -58,6 +58,15 @@ export const POOL_MINING_NO_JD: KnownPool[] = [
     logoUrl: '/luxor-logo.svg',
     logoOnDark: true,
   },
+  {
+    id: 'mininghashpool-together',
+    name: 'MiningHashPool Together',
+    address: 'mininghashpool.com',
+    port: 5771,
+    authority_public_key: '9bHtJg56ioCNU8yHmTBzxN8NvhfwARqDb429LG8NmsM6pJfv5n6',
+    description: 'Bitcoin direct coinbase PPLNS (0.5% fee)',
+    monogram: 'MH',
+  },
 ];
 
 export const POOL_MINING_JD: KnownPool[] = [
@@ -95,6 +104,15 @@ export const SOLO_POOLS: KnownPool[] = [
     previousEndpoints: [
       { address: 'sv2solo.ckpool.org', port: 3336, authority_public_key: '9anrRNhBh7869XtNnFcCuGBRZP51E635qGbu457J5kHdszhfRc3' },
     ],
+  },
+  {
+    id: 'mininghashpool-solo',
+    name: 'MiningHashPool SOLO',
+    address: 'mininghashpool.com',
+    port: 5661,
+    authority_public_key: '9axgQicKiy9r5k1siKd3bB8MwJZVMco3QP3u6WL9y8zaQ3hLuRD',
+    description: 'Bitcoin solo mining (0.5% fee)',
+    monogram: 'MH',
   },
   {
     id: 'nexuspool',

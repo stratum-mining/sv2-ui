@@ -297,8 +297,10 @@ Bitcoin Core ← JDC ← Translator ← SV1 Miners
 | Braiins Pool | Pool (No-JD) | Available |
 | DMND | Pool (No-JD) | Available |
 | Luxor | Pool (No-JD) | Available |
+| [MiningHashPool Together](https://mininghashpool.com/together/btc/) | Pool (No-JD) | Available |
 | SRI Solo Pool | Pool (JD) / Solo | Testing |
 | Blitzpool | Solo | Available |
+| [MiningHashPool SOLO](https://mininghashpool.com/pool/btc/) | Solo | Available |
 | Sovereign Solo Mining | Solo (JD) | Available |
 
 ## Building the Docker Image

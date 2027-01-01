@@ -8,6 +8,7 @@ import {
   POOL_MINING_NO_JD,
   SOLO_POOLS,
   knownPoolToConfig,
+  getPoolsForMode,
   getKnownPoolForConfig,
   getMovedPresetPools,
   getUnselectedPresets,
@@ -67,6 +68,49 @@ test('CKPool preset matches its SV2 solo endpoint', () => {
   assert.equal(ckPool.logoUrl, undefined);
 });
 
+test('MiningHashPool Bitcoin presets match their authenticated endpoints and modes', () => {
+  const cases = [
+    {
+      id: 'mininghashpool-solo',
+      name: 'MiningHashPool SOLO',
+      port: 5661,
+      key: '9axgQicKiy9r5k1siKd3bB8MwJZVMco3QP3u6WL9y8zaQ3hLuRD',
+      miningMode: 'solo',
+    },
+    {
+      id: 'mininghashpool-together',
+      name: 'MiningHashPool Together',
+      port: 5771,
+      key: '9bHtJg56ioCNU8yHmTBzxN8NvhfwARqDb429LG8NmsM6pJfv5n6',
+      miningMode: 'pool',
+    },
+  ];
+  for (const { id, name, port, key, miningMode } of cases) {
+    const presets = getPoolsForMode(miningMode, 'no-jd');
+    const preset = presets.find((pool) => pool.id === id);
+    assert.ok(preset);
+    assert.deepEqual(knownPoolToConfig(preset), {
+      name,
+      address: 'mininghashpool.com',
+      port,
+      authority_public_key: key,
+      user_identity: '',
+    });
+    assert.equal(isValidPoolAuthorityPubkey(key), true);
+    assert.equal(getKnownPoolForConfig(knownPoolToConfig(preset))?.id, id);
+    assert.equal(getKnownPoolForConfig({ ...knownPoolToConfig(preset), authority_public_key: 'WRONG' }), null);
+    assert.equal(shouldAggregateTranslatorChannels(knownPoolToConfig(preset)), false);
+    assert.equal(POOL_MINING_JD.some((pool) => pool.id === id), false);
+    const other = miningMode === 'solo' ? POOL_MINING_NO_JD : SOLO_POOLS;
+    assert.equal(other.some((pool) => pool.id === id), false);
+  }
+  const solo = SOLO_POOLS.find((pool) => pool.id === 'mininghashpool-solo');
+  const together = POOL_MINING_NO_JD.find((pool) => pool.id === 'mininghashpool-together');
+  assert.ok(solo && together);
+  assert.equal(isDuplicatePoolEndpoint(solo, together), false);
+  assert.equal(getKnownPoolForConfig({ ...knownPoolToConfig(solo), authority_public_key: together.authority_public_key }), null);
+});
+
 test('an unverified display name cannot establish trusted pool identity', () => {
   const attackerSuppliedConfig = {
     name: 'Braiins Pool',
@@ -113,6 +157,8 @@ const SHIPPED_PRESET_ENDPOINTS = [
   { id: 'braiins', address: 'stratum.braiins.com', port: 3333, authority_public_key: '9awtMD5KQgvRUh2yFbjVeT7b6hjipWcAsQHd6wEhgtDT9soosna' },
   { id: 'dmnd', address: 'mining.dmnd.work', port: 20000, authority_public_key: '9c44K6QVizyPWb9xfeqhckFRosxWwB3EfytGa4CfTdD526qb2QV' },
   { id: 'luxor', address: 'btc.global.luxor.tech', port: 3336, authority_public_key: '9bA1R6ivFffPEStQjve97aDYMeBbbyu4RHwzgTL56pntFzKyCpi' },
+  { id: 'mininghashpool-together', address: 'mininghashpool.com', port: 5771, authority_public_key: '9bHtJg56ioCNU8yHmTBzxN8NvhfwARqDb429LG8NmsM6pJfv5n6' },
+  { id: 'mininghashpool-solo', address: 'mininghashpool.com', port: 5661, authority_public_key: '9axgQicKiy9r5k1siKd3bB8MwJZVMco3QP3u6WL9y8zaQ3hLuRD' },
   { id: 'sri-solo', address: '75.119.150.111', port: 3333, authority_public_key: '9auqWEzQDVyd2oe1JVGFLMLHZtCo2FFqZwtKA5gd9xbuEu7PH72' },
   { id: 'blitzpool', address: 'blitzpool.yourdevice.ch', port: 3333, authority_public_key: '9bCoFxTszKCuffyywH5uS5o6WcU4vsjTH2axxc7wE86y2HhvULU' },
   { id: 'ckpool', address: 'sv2solo.ckpool.org', port: 3336, authority_public_key: '9anrRNhBh7869XtNnFcCuGBRZP51E635qGbu457J5kHdszhfRc3' },

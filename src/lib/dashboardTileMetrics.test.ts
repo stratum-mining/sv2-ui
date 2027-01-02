@@ -273,3 +273,17 @@ test('sv1BestDiffByChannel: hides per-worker best diff when channel aggregation 
   const unaggregated = sv1BestDiffByChannel(sharedUpstream, false);
   assert.equal(unaggregated.get(2), 98_770_000);
 });
+
+test('sv1BestDiffByChannel: a malformed best_diff counts as zero and the other channels are kept', () => {
+  for (const malformed of [...JSON.parse('[{"toString":null}, {}, "999", 1e999, null]'), undefined]) {
+    const byChannel = sv1BestDiffByChannel(
+      serverChannels([
+        serverExtendedChannel({ channel_id: 1, best_diff: malformed }),
+        serverExtendedChannel({ channel_id: 2, best_diff: 4_000 }),
+      ]),
+      false,
+    );
+
+    assert.deepEqual([...byChannel], [[1, 0], [2, 4_000]]);
+  }
+});

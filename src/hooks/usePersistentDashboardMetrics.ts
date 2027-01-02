@@ -54,7 +54,8 @@ export const AGGREGATE_KEY = '@@evicted@@';
 
 type MetricAggregationMode = 'sum' | 'max';
 
-function normalizeCount(value: unknown): number {
+// Counters come from parsed JSON, so the type is not guaranteed.
+export function normalizeCount(value: unknown): number {
   return typeof value === 'number' && Number.isFinite(value) ? Math.max(0, value) : 0;
 }
 
@@ -213,7 +214,7 @@ export function mergeMetricEntries(
   );
 
   boundedEntries.forEach(({ key, value }) => {
-    const normalizedValue = Math.max(0, value);
+    const normalizedValue = normalizeCount(value);
     if ((next[key] ?? 0) < normalizedValue) {
       next[key] = normalizedValue;
       changed = true;
@@ -280,7 +281,7 @@ export function mergeShareStatsEntries(
     const incomingReasonNames = new Set(incomingReasons.map(([reason]) => reason));
 
     for (const [reason, count] of incomingReasons) {
-      const normalizedCount = Math.max(0, count);
+      const normalizedCount = normalizeCount(count);
       if ((rejectedByReason[reason] ?? 0) < normalizedCount) {
         if (
           !(reason in rejectedByReason) &&
@@ -297,9 +298,9 @@ export function mergeShareStatsEntries(
     }
 
     const nextEntry = {
-      acknowledged: Math.max(current.acknowledged, Math.max(0, entry.acknowledged)),
-      submitted: Math.max(current.submitted, Math.max(0, entry.submitted)),
-      rejected: Math.max(current.rejected, Math.max(0, entry.rejected)),
+      acknowledged: Math.max(current.acknowledged, normalizeCount(entry.acknowledged)),
+      submitted: Math.max(current.submitted, normalizeCount(entry.submitted)),
+      rejected: Math.max(current.rejected, normalizeCount(entry.rejected)),
       rejectedByReason,
     };
 

@@ -3,6 +3,7 @@ import test from 'node:test';
 import { createElement } from 'react';
 import { renderToString } from 'react-dom/server';
 
+import type { ServerExtendedChannelInfo } from '../types/api';
 import {
   AGGREGATE_KEY,
   mergeMetricEntries,
@@ -342,4 +343,71 @@ test('usePersistentShareStats resets state when the stored payload exceeds the s
     assert.equal(observed?.acknowledged, 0, 'oversized payload is discarded');
     assert.equal(observed?.rejectionReasons.length, 0);
   });
+});
+
+// Follows the tProxy `/server/channels` payload.
+const serverChannel: ServerExtendedChannelInfo = {
+  channel_id: 1,
+  user_identity: 'acct.worker',
+  nominal_hashrate: 1.2e12,
+  target_hex: '00000000ffff0000000000000000000000000000000000000000000000000000',
+  extranonce_prefix_hex: '00000001',
+  full_extranonce_size: 16,
+  rollable_extranonce_size: 12,
+  version_rolling: true,
+  shares_acknowledged: 118,
+  shares_submitted: 120,
+  shares_rejected: 2,
+  shares_rejected_by_reason: { stale: 2 },
+  acknowledged_work_sum: 7_733_248,
+  validated_work_sum: 7_864_320,
+  best_diff: 9_000,
+  blocks_found: 1,
+};
+const otherChannel: ServerExtendedChannelInfo = { ...serverChannel, channel_id: 2 };
+
+// 1e999 parses to Infinity, and undefined is a missing field.
+const malformedCounters = [...JSON.parse('[{"toString":null}, {}, "999", 1e999, null]'), undefined];
+
+function metricEntries(channels: ServerExtendedChannelInfo[], metric: 'blocks_found' | 'best_diff') {
+  return channels.map((channel) => ({ key: `channel:${channel.channel_id}`, value: channel[metric] }));
+}
+
+function shareStatsEntries(channels: ServerExtendedChannelInfo[]) {
+  return channels.map((channel) => ({
+    key: `channel:${channel.channel_id}`,
+    acknowledged: channel.shares_acknowledged,
+    submitted: channel.shares_submitted,
+    rejected: channel.shares_rejected,
+    rejectedByReason: channel.shares_rejected_by_reason,
+  }));
+}
+
+test('mergeMetricEntries: a malformed live counter keeps the stored value', () => {
+  for (const metric of ['blocks_found', 'best_diff'] as const) {
+    const stored = mergeMetricEntries({}, metricEntries([serverChannel], metric)).next;
+    const expected = mergeMetricEntries({}, metricEntries([serverChannel, otherChannel], metric)).next;
+
+    for (const malformed of malformedCounters) {
+      const entries = metricEntries([{ ...serverChannel, [metric]: malformed }, otherChannel], metric);
+      assert.deepEqual(mergeMetricEntries(stored, entries).next, expected);
+    }
+  }
+});
+
+test('mergeShareStatsEntries: a malformed live counter keeps the stored value', () => {
+  const stored = mergeShareStatsEntries({}, shareStatsEntries([serverChannel])).next;
+  const expected = mergeShareStatsEntries({}, shareStatsEntries([serverChannel, otherChannel])).next;
+
+  for (const malformed of malformedCounters) {
+    for (const override of [
+      { shares_acknowledged: malformed },
+      { shares_submitted: malformed },
+      { shares_rejected: malformed },
+      { shares_rejected_by_reason: { stale: malformed } },
+    ]) {
+      const entries = shareStatsEntries([{ ...serverChannel, ...override }, otherChannel]);
+      assert.deepEqual(mergeShareStatsEntries(stored, entries).next, expected);
+    }
+  }
 });

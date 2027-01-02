@@ -1,3 +1,4 @@
+import { normalizeCount } from '@/hooks/usePersistentDashboardMetrics';
 import type { Sv2ClientWithChannels } from '@/hooks/usePoolData';
 import type { ServerChannelsResponse } from '@/types/api';
 
@@ -87,7 +88,7 @@ export function sv1BestDiffByChannel(
     ...translatorServerChannels.standard_channels,
   ]) {
     const currentBestDiff = bestDiffByChannelId.get(channel.channel_id) ?? 0;
-    bestDiffByChannelId.set(channel.channel_id, Math.max(currentBestDiff, channel.best_diff));
+    bestDiffByChannelId.set(channel.channel_id, Math.max(currentBestDiff, normalizeCount(channel.best_diff)));
   }
 
   return bestDiffByChannelId;

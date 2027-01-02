@@ -26,6 +26,7 @@ import {
 } from '@/hooks/usePoolData';
 import { useHashrateHistory } from '@/hooks/useHashrateHistory';
 import {
+  normalizeCount,
   usePersistentBestDifficulty,
   usePersistentBlocksFound,
   usePersistentShareStats,
@@ -325,7 +326,7 @@ export function UnifiedDashboard() {
           client_kind: client.client_kind,
           estimated_hashrate: resolvedHashrate.hashrate,
           hashrate_source: resolvedHashrate.source,
-          best_diff: channel.best_diff,
+          best_diff: normalizeCount(channel.best_diff),
         };
       }),
       ...client.standard_channels.map((channel) => {
@@ -345,7 +346,7 @@ export function UnifiedDashboard() {
           client_kind: client.client_kind,
           estimated_hashrate: resolvedHashrate.hashrate,
           hashrate_source: resolvedHashrate.source,
-          best_diff: channel.best_diff,
+          best_diff: normalizeCount(channel.best_diff),
         };
       }),
     ]);
